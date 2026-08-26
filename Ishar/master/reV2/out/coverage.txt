@@ -1,0 +1,69 @@
+image                 : 88614 octets (0x15a26)
+opcodes de la VM      : 231 (0x00..0xe6), 224 gestionnaires distincts
+instructions          : 12155
+octets code           : 30605 / 88614  (34.5%) sur l'image
+                        30605 / 34008  (90.0%) sur IMG:0000..84D8, derniere instruction decodee
+indirects non resolus : 1
+tables de saut lues   : 12 (193 cibles)
+vecteurs installes    : 00h->0x0e47, 08h->0x0d54, 09h->0x1072, 24h->0x0e9d
+vecteurs restaures    : 08h, 09h, 24h
+interruptions         : int 0x10 x5, int 0x11 x1, int 0x12 x1, int 0x13 x4, int 0x16 x1, int 0x21 x53, int 0x33 x11, int 0x67 x8
+ports E/S             : 0x20 x1, 0x21 x2, 0x40 x12, 0x43 x6, 0x60 x1
+
+contiguite des gestionnaires : 183/224 contigus, 41 en ecart
+  IMG:0022  fin mesuree 0x0023  suivant 0x26f9  ecart +9942
+  IMG:26FC  fin mesuree 0x26fd  suivant 0x26fe  ecart +1
+  IMG:2744  fin mesuree 0x2748  suivant 0x2749  ecart +1
+  IMG:29C4  fin mesuree 0x29d3  suivant 0x2a5e  ecart +139
+  IMG:2A9F  fin mesuree 0x2ab0  suivant 0x2ab1  ecart +1
+  IMG:2AB1  fin mesuree 0x2abe  suivant 0x2ace  ecart +16
+  IMG:2AFC  fin mesuree 0x2b14  suivant 0x2ca5  ecart +401
+  IMG:2CCE  fin mesuree 0x2ce1  suivant 0x2ce2  ecart +1
+  IMG:2F8F  fin mesuree 0x2fc0  suivant 0x3025  ecart +101
+  IMG:3142  fin mesuree 0x31e3  suivant 0x31eb  ecart +8
+  IMG:3279  fin mesuree 0x3288  suivant 0x332d  ecart +165
+  IMG:336F  fin mesuree 0x33a2  suivant 0x33a3  ecart +1
+  IMG:3401  fin mesuree 0x35ae  suivant 0x3678  ecart +202
+  IMG:36D0  fin mesuree 0x36e1  suivant 0x3a7a  ecart +921
+  IMG:3ADB  fin mesuree 0x3afa  suivant 0x3b86  ecart +140
+  IMG:3BCE  fin mesuree 0x3be4  suivant 0x3c3b  ecart +87
+  IMG:3C3B  fin mesuree 0x3c76  suivant 0x48b5  ecart +3135
+  IMG:48C4  fin mesuree 0x48cc  suivant 0x4967  ecart +155
+  IMG:4B17  fin mesuree 0x4b58  suivant 0x4b59  ecart +1
+  IMG:4B59  fin mesuree 0x4b8e  suivant 0x4b8f  ecart +1
+
+--- verifications ---
+  8 opcodes inutilises -> IMG:26F9 : oui
+  entree 4 de la table = 0x0022    : oui
+  modes non nuls                   : 57/59 (3C et 3E nulles, §12)
+  chevauchement des deux tables    : la table des modes occupe 0x01f2..0x0267, celle des opcodes s'arrete a 0x01f1
+  blocs de code sans xref          : 9
+      IMG:00A14-00A6F    91 o, 0 xref
+      IMG:00AD0-00B1E    78 o, 0 xref
+      IMG:01F0B-01F6C    97 o, 0 xref
+      IMG:01F75-01F97    34 o, 0 xref
+      IMG:02FC0-03025   101 o, 0 xref
+      IMG:03BE4-03C3B    87 o, 0 xref
+      IMG:043D1-043FB    42 o, 0 xref
+      IMG:044FF-04535    54 o, 0 xref
+      IMG:06767-06789    34 o, 0 xref
+
+--- zones NON couvertes, >= 32 octets ---
+  IMG:00000-00022  (    34 o)
+  IMG:00023-006B2  (  1679 o)
+  IMG:00A14-00A6F  (    91 o)
+  IMG:00AD0-00B1E  (    78 o)
+  IMG:00EF8-00F1E  (    38 o)
+  IMG:016AD-016CE  (    33 o)
+  IMG:01F0B-01F6C  (    97 o)
+  IMG:01F75-01F97  (    34 o)
+  IMG:0220A-0222A  (    32 o)
+  IMG:0229A-02465  (   459 o)
+  IMG:02FC0-03025  (   101 o)
+  IMG:03BE4-03C3B  (    87 o)
+  IMG:043D1-043FB  (    42 o)
+  IMG:044FF-04535  (    54 o)
+  IMG:06767-06789  (    34 o)
+  IMG:06866-068B6  (    80 o)
+  IMG:084D8-15A26  ( 54606 o)
+  total : 57579 octets dans 17 zones

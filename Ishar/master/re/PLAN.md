@@ -10,7 +10,20 @@ d'instruction comparées, toutes conformes. Référence plus courte que les
 11 710 009 d'une passe antérieure : le témoin tourne en temps réel et celle-ci
 a eu dix minutes, pas quinze.*
 
+*Ce chiffre de différentiel est **antérieur au correctif de la pile des
+gestionnaires** (§0 quater) et doit être refait. Il peut diverger sans que ce
+soit une régression : `ss:[0C56]` est un global du portage PC, le témoin est
+écrit d'après le 68000 et n'a aucune raison de le porter.*
+
 *Le portage PC n'a que **231 opcodes**, `00` à `E6` — voir §1.*
+
+*Et « 232 opcodes portés » ne dit rien du moteur. Le croisement des commentaires
+du C# avec le listing (`AUDIT-ASM.md` §2) donne la couverture par région —
+gestionnaires d'opcodes **95 %**, ordonnanceur 80 %, mémoire et objets 67 %,
+décodeur d'opérandes 61 %, **son 29 %, rendu 22 %**. Le compteur d'opcodes
+mesure la région déjà faite. Les deux régions les plus basses sont exactement
+les deux sections les plus ouvertes de ce plan, §6 et §7 : deux mesures
+indépendantes qui désignent le même travail.*
 
 ## Comment se servir de ce fichier
 
@@ -62,6 +75,20 @@ obtenu plutôt qu'un chiffre d'une autre passe.
 du `switch` passait pour un repli, et deux l'ont franchi par accident. Le motif
 reconnaît désormais aussi `op is 0xNN or …`. Quand un chiffre change sans qu'on
 ait écrit de code, chercher d'abord le compteur.
+
+**Un chiffre de couverture sans sa région ne veut rien dire** — corollaire du
+précédent, appris à `AUDIT-ASM.md` §2. La carte par région y est elle-même une
+borne supérieure : une routine y compte pour « regardée » dès qu'**une seule**
+citation tombe dans ses bornes, et ce sont alors tous ses octets qui basculent.
+Elle mesure l'attention portée, pas la couverture. C'est dit dans le document,
+et il faut que ça le reste.
+
+**Le binaire est l'arbitre, le témoin est une piste.** `AUDIT-C.md` compare deux
+interprètes ; `AUDIT-ASM.md` compare le portage à `out/START.asm`, qui ne se
+trompe pas. Quand les deux se contredisent, c'est le second qui tranche — et un
+différentiel qui se met à diverger après un correctif arbitré contre le binaire
+n'est pas une régression. Ses comptes se recalculent : `re/croise_citations.py`,
+`re/citations_orphelines.py`, `re/carte_regions.py`.
 
 **Le témoin n'a pas tout non plus.** Vingt-trois opcodes sont creux chez lui
 (`MISSING` puis retour immédiat, sans consommer les opérandes). Sur ceux-là le
@@ -116,9 +143,67 @@ table du témoin on parle* avant de conclure qu'il ne sait rien.
       copies de `IMG:1043C` à `IMG:11947` — plus le haut-parleur interne
       (`0x40`/`0x42`/`0x43`/`0x61`). Des chemins que la détection de matériel
       n'emprunte pas : une exécution n'en allumerait qu'un.
+- [x] **Le listing a servi d'arbitre** (`AUDIT-ASM.md`). Sa colonne de
+      certitude — flot, seconde passe `+`, lecture linéaire `?`, vidage `.` —
+      permet une question qu'aucun autre document ne pose : *sur quel degré de
+      certitude chaque affirmation du C# repose-t-elle ?* Les 1 001 mentions
+      `IMG:` des sources se réduisent à **697 adresses**, dont **93,5 % de
+      flot**, aucune hors image, aucune inventée. Deux écarts en sont sortis
+      (§0 quater), et une carte de ce que le portage n'a pas regardé : sur les
+      669 routines du flot, **303 (7 530 o) ne sont citées nulle part**.
+- [ ] **Amener au flot la grappe des chaînes**, `IMG:06DD0`..`IMG:07108` : c'est
+      la **seule** zone où le portage s'appuie sur de la lecture linéaire — 17
+      des 19 citations `?`, et ce sont les opcodes `7C`, `84`, `96` et leurs
+      voisins, plus les trois tampons `ss:[0C58]`/`[0C5A]`/`[0C5C]` que le
+      prologue installe (`IMG:02607`..`02615`). Une graine dans `trous.py`
+      depuis la table des modes les ferait passer de `?` à `+`. Portés sur une
+      lecture, ils sont *lus*, pas *vérifiés* — la première des trois règles.
 - [ ] **Si un jour on veut ces derniers pour-cent** : hôte DOS minimal sur
       Unicorn (installable dans le `.venv` sans `sudo`, vérifié) ou DOSBox-X
       avec `LOGC`. Une journée de mise en place pour un ou deux kilo-octets.
+
+---
+
+## 0 quater. La pile des gestionnaires — **`AUDIT-ASM.md`**
+
+Le portage fondait **deux variables de l'original en une seule**.
+`es:[bp-0x0A]` est la pile du corps en cours — celle que les opcodes d'appel
+`05`–`07` et `11` manipulent ; `ss:[0C56]` est celle qu'un gestionnaire de tic
+rendra à sa tâche, et c'est sur elle que `30`–`33` travaillent **hors du fil
+principal**. `IMG:02814` les **compare** : la preuve qu'elles sont distinctes
+tenait dans une instruction.
+
+- [x] **`_pileGestionnaire` (`ss:[0C56]`)**, cinq sites. `RunHandler` **transite**
+      par le global au lieu de restaurer la valeur d'entrée
+      (`IMG:02679`/`02683`) : un `cstart` depuis un gestionnaire réserve une
+      case qui **survit au gestionnaire**, là où le portage la rendait — et le
+      premier `cjsr` du fil principal écrivait par-dessus l'adresse de retour
+      que `es:[bp-0x0C]` désigne encore. `cstart` hors fil principal prend sa
+      case sur le global (`IMG:02759`/`02765`) et le recale quand la case est
+      déjà prise (`IMG:0277A`, qui **manquait entièrement**) ; `cleave` écrit
+      `bp-0x0A` dans le fil principal (`IMG:027FD`) et le global en dehors
+      (`IMG:027E0`), au lieu du premier dans les deux cas.
+      **Un seul champ, sans sauvegarde autour de la réentrance** : `IMG:0837D`
+      empile `ax`–`bp` mais pas `ss:[0C56]`.
+- [x] **`op_11` : un `ret` sur pile vide dans un gestionnaire n'est pas un
+      retour, c'est la fin du corps** (`IMG:02814`/`0281B`). C'est le mécanisme
+      normal de terminaison d'un corps de tic, et il manquait : le portage
+      dépilait un mot qui n'était pas à lui. Exception `FinDeCorps`, et
+      **surtout pas `TickYield`** — son drapeau remonte en `again`, et la boucle
+      `--boot` s'arrête quand aucune tâche n'a cédé ; un gestionnaire qui se
+      termine normalement à chaque tic rendrait `again` toujours vrai et
+      **masquerait tous les arrêts**. Les deux sorties sont pourtant le même
+      `add sp, 2 / ret` dans l'original : c'est le portage qui a greffé sur
+      `TickYield` un sens que l'original n'a pas.
+- [ ] **Valider au banc souris.** Mesuré : `--boot`, 2 500 tics, **1 209 453
+      instructions avant comme après, au pas près**, et `op_11` n'est jamais
+      franchi hors du fil principal sur 39 Mo de trace. L'introduction ne prend
+      **aucun** des deux chemins fautifs — le correctif n'est donc pas une
+      régression, et ce banc-là ne le valide pas non plus. Leur portée est le
+      **jeu** : superviseurs de scène, famille du contact. Le banc `ISHAR_CLIC`
+      ci-dessus est celui qui peut trancher.
+- [ ] **Refaire le différentiel**, périmé depuis (voir l'en-tête). S'il diverge
+      sur ces chemins, l'arbitre est le binaire.
 
 ---
 
@@ -229,6 +314,16 @@ mille tics. Trois pannes en sont sorties d'un coup, et la première n'avait rien
       liste libre à la place, déviation assumée. Le C confirme au passage qu'il
       n'y a **rien d'autre** : `ss:[0BD8]` (`alis.finent`) est un allocateur par
       avancement dont `killent` est le seul mécanisme de reprise.
+
+      **Ce que le listing ajoute** (`AUDIT-ASM.md` §5.1) : `IMG:0837D` est le
+      **cinquième appelant de la boucle d'interprétation** — le compactage
+      **relance l'interprétation sur une tâche dont la mémoire vient de bouger
+      sous elle**. Il empile `ax`–`bp` et `bp` deux fois, mais **pas
+      `ss:[0C56]`** : la pile des gestionnaires est réellement partagée au
+      travers de cette réentrance, et la reproduire demande de ne rien sauver.
+      Le listing confirme aussi que c'est bien lui — `rep movsw` en `083DC`,
+      `sub ss:[0BD8], dx` en `083DE`, et la taille recalculée
+      `[0x12] + [0x16] + 0x34`, le même `0x34` que `CreateObjectFrom`.
 - [x] **Les verrous en attendant** : aucun maillon hors du réservoir n'entre
       dans une chaîne ni dans la liste libre, et chaque refus se compte. Un
       réservoir perdu devient une anomalie mesurée au lieu d'une partie ruinée.
@@ -542,6 +637,10 @@ dispatch elles-mêmes.
       témoin au-delà du quantum du DAC. L'alignement des images n'a pas eu à
       être calculé — la scène est stable assez longtemps pour que n'importe
       quelle image de la plage convienne.
+*La carte par région du binaire met le rendu à **22 %** — la région la moins
+regardée de toute l'image, avec le son. Ce n'est pas une queue de liste, c'est
+le sous-système que le portage a le moins lu (en-tête, et `AUDIT-ASM.md` §2).*
+
 - [ ] **Le tri à l'insertion est éteint** : il lui manque l'état « déplacé ».
       Voir §0 bis.
 - [ ] **L'effacement sélectif — LE point bloquant du jeu**, et non un détail
@@ -568,6 +667,9 @@ dispatch elles-mêmes.
 ---
 
 ## 7. Le son
+
+*La région `08C00`–`0F000` est à **29 %** de routines regardées : avec le rendu,
+le moins lu du binaire. Les quatre cases ci-dessous ne sont pas quatre détails.*
 
 - [x] **L'arbitrage de `csound`** — et d'abord ceci : `IMG:0880F` a l'air de le
       sauter quand l'appareil offre plusieurs voies (`cmp byte cs:[0xE93E], 1 ;
