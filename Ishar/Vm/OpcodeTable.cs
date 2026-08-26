@@ -339,7 +339,8 @@ public static class OpcodeTable
     /// même bytecode : les <c>.IO</c> du PC sont la compilation du même langage
     /// que les <c>.AO</c> de l'Amiga. Le jeu de 256 opcodes est donc commun, et
     /// ces noms sont ceux du projet <c>maestun/alis</c>, qui les a relevés sur
-    /// les versions 68000.
+    /// les versions 68000. Ce projet est sous licence MIT (© maestun) ; seuls
+    /// les noms d'opcodes en sont repris.
     /// </para>
     /// <para>
     /// Ils servent de <b>second témoin</b>, pas d'autorité : en cas de désaccord
