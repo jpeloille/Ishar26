@@ -937,17 +937,21 @@ public sealed class Machine
 
         // Le contexte empiete-t-il sur le reservoir d'enregistrements ?
         //
-        // L'allocateur de contextes avance et ne recule jamais (`ss:[0BD8]`).
-        // L'original recupere la place par le COMPACTAGE du tas
-        // (`IMG:837D`/`IMG:803B`), qui n'est pas porte : au bout de quelques
-        // milliers de tics de creations et de morts de taches, le pointeur
-        // atteint la zone des enregistrements et se met a l'ecraser. Le
-        // chainage `+4` d'un enregistrement recoit alors un morceau de
-        // contexte, la liste libre s'y perd, le reservoir tombe a sec, la
-        // creation d'entites s'arrete — et l'affichage part en morceaux.
+        // L'allocateur d'origine avance et ne recule jamais (`ss:[0BD8]`) :
+        // l'original reprend la place en redescendant la zone des taches
+        // (`IMG:083DC`/`IMG:083DE`). Cette passe-la n'est PAS portee — la
+        // liste libre de `_contextesLibres` la remplace, et `ISHAR_TAS=0` la
+        // debranche pour rejouer la panne. Le compactage du TAS DES
+        // RESSOURCES (`IMG:07EE3`, `Compacter`) est porte, mais il joue plus
+        // haut, au-dessus du bytecode : il ne rend rien a cette zone-ci.
         //
-        // C'est la cause premiere de ce que Julien voyait en combat. Le dire
-        // vaut mieux que le subir en silence.
+        // Sans reprise, au bout de quelques milliers de tics de creations et
+        // de morts de taches le pointeur atteint la zone des enregistrements
+        // et se met a l'ecraser. Le chainage `+4` d'un enregistrement recoit
+        // alors un morceau de contexte, la liste libre s'y perd, le reservoir
+        // tombe a sec, la creation d'entites s'arrete — et l'affichage part en
+        // morceaux. C'est la cause premiere de ce que Julien voyait en combat,
+        // et le garde-fou ci-dessous le dit au lieu de le subir en silence.
         // Le contexte s'etend de la PILE (sous bp) au sommet de sa zone : c'est
         // tout cet intervalle qu'il faut comparer, pas seulement bp..bp+size.
         var size = Desc(0x14);
@@ -956,8 +960,8 @@ public sealed class Machine
             && _collisionSignalee++ == 0)
             System.Console.Error.WriteLine(
                 $"TAS SATURE tic {Tick} : le contexte {bas:X5}..{bp + size:X5} empiete sur le "
-                + $"reservoir [{_recordsDebut:X5}..{_recordsFin:X5}] — le compactage "
-                + $"(IMG:837D) n'est pas porte");
+                + $"reservoir [{_recordsDebut:X5}..{_recordsFin:X5}] — la zone des taches "
+                + $"ne redescend pas (IMG:083DC){(_reprendreContextes ? "" : ", ISHAR_TAS=0")}");
 
         // IMG:08286 — l'entree de la table d'objets recoit le contexte.
         Memory.WriteWord(Layout.ObjectTableOffset + tableEntry, (ushort)bp);
@@ -1116,16 +1120,48 @@ public sealed class Machine
         _recordsRendus++;
     }
 
+    private long _compactages, _compacteOctets, _compacteDeplaces, _compacteTaches,
+                 _compacteRecalages, _compacteLutins, _lutinsVus, _pointeursPendus;
+    private int _compactageSignale;
+
     /// <summary>
-    /// <c>IMG:837D</c> — tue une tâche : ses enregistrements retournent à la
-    /// liste libre (et quittent les chaînes d'affichage), son entrée de la table
-    /// d'objets est déchaînée puis rendue.
+    /// Ce que le compactage du tas des ressources a repris : combien de fois,
+    /// combien d'octets rendus, combien d'octets réellement <b>déplacés</b>,
+    /// combien de tâches emportées avec la ressource, et combien de fois le
+    /// compteur de programme vivant a dû être recalé.
     /// </summary>
+    /// <remarks>
+    /// <c>Deplaces</c> est la mesure qui compte. Décharger la ressource la plus
+    /// haute ne bouge rien : l'adresse de chargement redescend, et les passes
+    /// 4 et 5 n'ont personne à corriger. Tant que ce compte reste à zéro, une
+    /// partie ne dit rien de ces deux passes-là — et le silence ressemble
+    /// exactement à une réussite.
+    /// </remarks>
+    public (long Fois, long Octets, long Deplaces, long Taches, long Recalages,
+            long Lutins, long LutinsVus, long Pendus) Compactages =>
+        (_compactages, _compacteOctets, _compacteDeplaces, _compacteTaches, _compacteRecalages,
+         _compacteLutins, _lutinsVus, _pointeursPendus);
+
     /// <summary>
-    /// <c>IMG:837D</c>/<c>IMG:803B</c> — reprend la place d'une ressource
-    /// déchargée : tout ce qui est au-dessus descend, et les pointeurs qui y
-    /// menaient sont corrigés.
+    /// <c>IMG:07EE3</c>, appelé par <c>IMG:0803B</c> (décharge d'une ressource,
+    /// <c>op_3D</c>) et par <c>IMG:07D4E</c> (rétrécissement d'un bloc) —
+    /// reprend la place libérée : tout ce qui est au-dessus descend, et tout ce
+    /// qui y menait est corrigé.
     /// </summary>
+    /// <param name="debut">Premier octet repris ; aligné au paragraphe.</param>
+    /// <param name="longueur">Nombre d'octets repris ; multiple de 16.</param>
+    /// <param name="idDecharge">
+    /// L'identifiant de la ressource déchargée, ou <c>null</c> pour un simple
+    /// rétrécissement. C'est le <c>ss:[0BAB]</c> de l'original (<c>IMG:07ED0</c>
+    /// le met à zéro, <c>IMG:080D8</c> à un) : à zéro, la passe qui tue les
+    /// tâches de la ressource ne s'exécute pas.
+    /// </param>
+    /// <returns>
+    /// De combien d'octets le bloc de script de la tâche COURANTE est descendu —
+    /// zéro s'il n'a pas bougé. Le compteur de programme vivant est une adresse
+    /// linéaire tenue hors de la mémoire de la VM ; l'appelant a seul le moyen
+    /// de le recaler. C'est le <c>script-&gt;pc -= length</c> du témoin.
+    /// </returns>
     /// <remarks>
     /// <para>
     /// Sans cela le tas ne se retasse jamais, et il est <b>borné</b> : une tâche
@@ -1135,22 +1171,51 @@ public sealed class Machine
     /// mégaoctet bien avant la fin s'il ne récupère rien.
     /// </para>
     /// <para>
-    /// Deux choses seulement pointent dans la zone déplacée : la table des
-    /// ressources, et deux champs de chaque contexte — le bloc de script
-    /// (<c>bp-0x14</c>) et le point de reprise du fil principal (<c>bp-8</c>),
-    /// tous deux des pointeurs lointains. Les chargements étant alignés au
-    /// paragraphe, il suffit de retrancher <c>longueur / 16</c> à leur segment.
+    /// <b>Ce que le déplacement laisse derrière lui</b>, dans l'ordre des cinq
+    /// passes de <c>IMG:07EE3</c> :
+    /// </para>
+    /// <list type="number">
+    /// <item>la copie et <c>ss:[0BCA]</c> — <c>_loadPtr</c> (<c>07EEC</c>..<c>07F36</c>) ;</item>
+    /// <item>le retrait de l'entrée d'<c>atprog</c> (<c>07F4C</c>..<c>07F71</c>) —
+    ///       c'est le <c>_resources.RemoveAt</c> de l'appelant, la table étant
+    ///       ici une liste et non une zone à retasser ;</item>
+    /// <item>les adresses des ressources survivantes (<c>07F88</c>..<c>07FA9</c>) ;</item>
+    /// <item>les tâches (<c>07FAA</c>..<c>07FEC</c>) : celles de la ressource
+    ///       déchargée meurent, les autres voient corriger leur bloc de script
+    ///       (<c>bp-0x14</c>) et leur point de reprise (<c>bp-8</c>) ;</item>
+    /// <item>les lutins (<c>07FEE</c>..<c>0802F</c>) : dans la chaîne
+    ///       d'affichage de chaque élément, le <c>newad</c> validé
+    ///       (<c>+0x08</c>) et celui en attente (<c>+0x12</c>) — les
+    ///       <c>sprite-&gt;newad</c> et <c>sprite-&gt;data</c> du témoin.</item>
+    /// </list>
+    /// <para>
+    /// Les quatre et cinq manquaient. Elles ne manquaient pas sans conséquence :
+    /// depuis que la copie est portée, la mémoire bouge, et un enregistrement
+    /// d'affichage qui garde l'ancienne adresse de sa forme la lit désormais
+    /// chez son voisin. Porter la copie seule était pire que ne rien porter.
+    /// </para>
+    /// <para>
     /// Les contextes eux-mêmes ne bougent pas : ils vivent sous le bytecode,
-    /// dans une zone que le compactage ne touche pas.
+    /// dans une zone que le compactage de <c>IMG:07EE3</c> ne touche pas.
+    /// Celui de <c>IMG:0837D</c>, qui redescend la zone des tâches, reste une
+    /// déviation assumée — <see cref="_contextesLibres"/> tient une liste libre
+    /// à sa place.
     /// </para>
     /// </remarks>
-    private void Compacter(int debut, int longueur)
+    private int Compacter(int debut, int longueur, ushort? idDecharge)
     {
         if (longueur <= 0)
-            return;
+            return 0;
+
+        _compactages++;
+        _compacteOctets += longueur;
+
+        var blocCourantAvant = Memory.ReadWord(Context + FieldScriptBlock + 2);
 
         var apres = debut + longueur;
-        Memory.Deplacer(debut, apres, Math.Max(0, _loadPtr - apres));
+        var aDeplacer = Math.Max(0, _loadPtr - apres);
+        _compacteDeplaces += aDeplacer;
+        Memory.Deplacer(debut, apres, aDeplacer);
         _loadPtr -= longueur;
 
         for (var i = 0; i < _resources.Count; i++)
@@ -1159,25 +1224,223 @@ public sealed class Machine
 
         var paragraphes = (ushort)(longueur / MainImage.Paragraph);
 
-        void Corriger(int champ)
+        bool Corriger(int champ)
         {
-            if (Memory.ReadFarPointer(champ) >= debut)
-                Memory.WriteWord(champ + 2, (ushort)(Memory.ReadWord(champ + 2) - paragraphes));
+            if (Memory.ReadFarPointer(champ) < debut)
+                return false;
+
+            Memory.WriteWord(champ + 2, (ushort)(Memory.ReadWord(champ + 2) - paragraphes));
+            return true;
         }
 
-        for (var e = 0; ;)
+        // -- IMG:07FAA : les taches ------------------------------------------
+        //
+        // La boucle part du chainage de l'entree 0 (`sub bx,bx` puis
+        // `mov bx, es:[bx+di+4]`) : la RACINE n'est pas visitee. Son bloc est
+        // MAIN.IO, le plus bas de tous, et ne descend donc jamais.
+        //
+        // Le successeur est lu AVANT la mise a mort. L'original ne le fait pas
+        // — `IMG:07FDC` reboucle sur `bx` alors que `IMG:08422` vient d'y
+        // ranger la tete de la liste LIBRE, et la boucle s'en va parcourir les
+        // entrees mortes. Le temoin contourne par `entidx = prevent` ; ici il
+        // suffit de garder le suivant sous la main. Divergence assumee : c'est
+        // un defaut de l'original, pas une regle du moteur.
+        var table = Layout.ObjectTableOffset;
+        var garde = 0;
+        for (var e = (int)Memory.ReadWord(table + 4); e != 0 && garde++ < 256;)
         {
-            var ctx = Memory.ReadWord(Layout.ObjectTableOffset + e);
+            var suivant = (int)Memory.ReadWord(table + e + 4);
+            var ctx = Memory.ReadWord(table + e);
             if (ctx != 0)
             {
-                Corriger(ctx + FieldScriptBlock);         // bp-0x14 : le bloc de script
-                Corriger(ctx - 8);                        // bp-8   : le point de reprise
+                if (idDecharge is { } id && Memory.ReadWord(ctx - 0x10) == id)
+                {
+                    _trace.Note($"compactage : la tache {e} tenait la ressource {id:X}");
+                    _compacteTaches++;
+                    KillTask(e);                          // IMG:07FD9
+                }
+                else
+                {
+                    Corriger(ctx + FieldScriptBlock);     // IMG:07FE4 : bp-0x14
+                    Corriger(ctx - 8);                    // IMG:07FE8 : bp-8
+                }
             }
 
-            e = Memory.ReadWord(Layout.ObjectTableOffset + e + 4);
+            e = suivant;
+        }
+
+        // -- IMG:07FEE : les lutins ------------------------------------------
+        //
+        // `bx = es:[bx+si+2]` donne le NOEUD de l'element, et la chaine
+        // commence a `[noeud+6]` : le noeud lui-meme n'est pas un
+        // enregistrement, et lui retrancher une longueur ecrirait dans le bloc
+        // d'element du contexte racine sans que rien ne le signale.
+        foreach (var element in ElementIds)
+        {
+            var noeud = Memory.ReadWord(_rootContext + element + 2);
+            if (noeud == 0)
+                continue;
+
+            var n = 0;
+            for (var rec = Memory.ReadWord(noeud + 6);
+                 rec != 0 && n++ < 600 && MaillonValide(rec);
+                 rec = Memory.ReadWord(rec + 6))
+            {
+                _lutinsVus++;
+                if (Corriger(rec + 0x08))                 // IMG:08019 : newad valide
+                    _compacteLutins++;
+                if (Corriger(rec + 0x12))                 // IMG:08023 : newad en attente
+                    _compacteLutins++;
+            }
+        }
+
+        VerifierPointeurs(longueur);
+        DecrireCompactage(debut, longueur, aDeplacer, idDecharge);
+
+        var descendu = (blocCourantAvant - Memory.ReadWord(Context + FieldScriptBlock + 2))
+                       * MainImage.Paragraph;
+        if (descendu <= 0)
+            return 0;
+
+        _compacteRecalages++;
+        return descendu;
+    }
+
+    /// <summary>
+    /// Après un compactage : tout pointeur vivant doit désigner la mémoire
+    /// telle qu'elle est MAINTENANT. Compte ceux qui désignent l'ancienne.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// C'est le contrôle indépendant des passes 4 et 5 de
+    /// <see cref="Compacter"/>. Il n'emprunte pas leurs chemins : il balaie
+    /// <b>tout</b> le réservoir d'enregistrements, la liste libre exceptée, et
+    /// toutes les tâches. Un enregistrement qu'une chaîne d'affichage a perdu
+    /// de vue ne serait pas corrigé par la passe 5 — et c'est exactement ce
+    /// qu'un contrôle qui suit les mêmes chaînes ne peut pas voir.
+    /// </para>
+    /// <para>
+    /// Le critère des tâches est exact, pas approché : <c>bp-0x14</c> n'est
+    /// écrit qu'à la naissance de l'objet (<c>IMG:08268</c>), avec l'adresse de
+    /// chargement de sa ressource et un offset nul. Il doit donc valoir, à tout
+    /// instant, l'adresse de l'une des ressources chargées. Une seule qui n'y
+    /// soit pas, et une tâche exécute du bytecode qui a déménagé.
+    /// </para>
+    /// <para>
+    /// Celui des enregistrements est plus lâche — <c>+0x12</c> désigne une
+    /// entrée de table quelque part <i>dans</i> une ressource — mais il suffit
+    /// à dire l'essentiel : au-delà de l'adresse de chargement il n'y a plus
+    /// rien, et lire là c'est lire ce que le prochain chargement y écrira.
+    /// </para>
+    /// </remarks>
+    private void VerifierPointeurs(int longueur)
+    {
+        if (_recordsDebut == 0)
+            return;
+
+        var bases = _resources.Select(r => r.Address).ToHashSet();
+        var pendus = new List<string>();
+
+        void Noter(string quoi, int cible)
+        {
+            if (pendus.Count < 8)
+                pendus.Add($"{quoi} -> {cible:X5}");
+        }
+
+        var libres = new HashSet<int>();
+        for (var r = _recordFreeHead; r != 0 && DansLeReservoir(r) && libres.Add(r);)
+            r = Memory.ReadWord(r + 4);
+
+        for (var r = _recordsDebut + 2; r + RecordSize <= _recordsFin; r += RecordSize)
+        {
+            if (libres.Contains(r))
+                continue;
+
+            foreach (var champ in (int[])[0x08, 0x12])
+            {
+                var cible = Memory.ReadFarPointer(r + champ);
+                if (cible != 0 && (cible < Layout.ScriptOffset || cible >= _loadPtr))
+                    Noter($"enr {r:X5}+{champ:X2}", cible);
+            }
+        }
+
+        var table = Layout.ObjectTableOffset;
+        var garde = 0;
+        for (var e = 0; garde++ < 256;)
+        {
+            var ctx = Memory.ReadWord(table + e);
+            if (ctx != 0)
+            {
+                var bloc = Memory.ReadFarPointer(ctx + FieldScriptBlock);
+                if (!bases.Contains(bloc))
+                    Noter($"tache {e} bp-14", bloc);
+            }
+
+            e = Memory.ReadWord(table + e + 4);
             if (e == 0)
                 break;
         }
+
+        if (pendus.Count == 0)
+            return;
+
+        _pointeursPendus += pendus.Count;
+        if (_compactageSignale++ == 0)
+            System.Console.Error.WriteLine(
+                $"POINTEUR PENDU tic {Tick} : apres un compactage de {longueur} o, "
+                + $"chargement en {_loadPtr:X5}, ressources "
+                + string.Join("/", _resources.Select(r => $"{r.Address:X5}")) + " — "
+                + string.Join(", ", pendus));
+
+        _trace.Note($"compactage : {pendus.Count} pointeur(s) perime(s)");
+    }
+
+    /// <summary>
+    /// <c>ISHAR_COMPACT=1</c> — une ligne par compactage : ce qui est repris,
+    /// ce qui bouge, et surtout <b>qui</b> avait quelque chose à corriger.
+    /// </summary>
+    /// <remarks>
+    /// Les passes 4 et 5 peuvent ne rien faire pour deux raisons opposées :
+    /// parce qu'elles sont justes, ou parce qu'il n'y avait personne. Sans ce
+    /// relevé les deux se ressemblent. Dans l'introduction c'est le second cas
+    /// — les seules tâches vivantes tiennent <c>MAIN.IO</c>, qui est sous la
+    /// zone déplacée, et les chaînes d'affichage sont vides à ces instants.
+    /// </remarks>
+    private void DecrireCompactage(int debut, int longueur, int deplaces, ushort? idDecharge)
+    {
+        if (Environment.GetEnvironmentVariable("ISHAR_COMPACT") != "1")
+            return;
+
+        var taches = new List<string>();
+        var table = Layout.ObjectTableOffset;
+        var garde = 0;
+        for (var e = 0; garde++ < 256;)
+        {
+            var ctx = Memory.ReadWord(table + e);
+            if (ctx != 0)
+                taches.Add($"{e}:{Memory.ReadWord(ctx - 0x10):X}@"
+                           + $"{Memory.ReadFarPointer(ctx + FieldScriptBlock):X5}");
+
+            e = Memory.ReadWord(table + e + 4);
+            if (e == 0)
+                break;
+        }
+
+        var elements = ElementIds.Select(el =>
+        {
+            var noeud = Memory.ReadWord(_rootContext + el + 2);
+            var k = 0;
+            for (var r = noeud == 0 ? 0 : Memory.ReadWord(noeud + 6);
+                 r != 0 && k < 600; r = Memory.ReadWord(r + 6))
+                k++;
+            return $"{el:X}x{k}";
+        });
+
+        System.Console.Error.WriteLine(
+            $"COMPACT tic {Tick} : ressource {idDecharge:X} en {debut:X5}, {longueur} o repris, "
+            + $"{deplaces} deplaces, chargement -> {_loadPtr:X5}"
+            + $"\n    taches  : {string.Join(" ", taches)}"
+            + $"\n    elements: {string.Join(" ", elements)}");
     }
 
     /// <summary>
@@ -1220,6 +1483,17 @@ public sealed class Machine
         return garde;
     }
 
+    /// <summary>
+    /// <c>IMG:0837D</c> — tue une tâche : ses enregistrements retournent à la
+    /// liste libre (et quittent les chaînes d'affichage), son entrée de la table
+    /// d'objets est déchaînée puis rendue.
+    /// </summary>
+    /// <remarks>
+    /// L'original redescend en outre la zone des tâches (<c>IMG:083DC</c> /
+    /// <c>IMG:083DE</c>) et corrige les contextes survivants
+    /// (<c>IMG:08402</c>) : ici <see cref="_contextesLibres"/> tient une liste
+    /// libre à la place, déviation assumée et documentée là-bas.
+    /// </remarks>
     private void KillTask(int entry)
     {
         var ctx = Memory.ReadWord(Layout.ObjectTableOffset + entry);
@@ -4824,12 +5098,9 @@ public sealed class Machine
 
             // -- fin de tache et decharge de ressource (IMG:2D76 / IMG:2DE5) --
             // op_DE evalue une poignee de tache et la tue (IMG:837D) ; op_3D
-            // lit un identifiant et decharge la ressource (IMG:803B). Les deux
-            // routines d'origine *compactent* la memoire derriere elles — elles
-            // deplacent tout ce qui est au-dessus et corrigent les contextes.
-            // Le compactage n'est pas porte : rien ne bouge, la place n'est
-            // simplement pas reprise. Les pointeurs deja distribues restent
-            // donc valides, au prix d'une image qui ne se retasse pas.
+            // lit un identifiant et decharge la ressource : `IMG:02DE5` range
+            // le mot en `ss:[0B04]` et SAUTE en `IMG:0803B`, qui choisit la
+            // plage a reprendre puis appelle le compactage `IMG:07EE3`.
             case 0xDE:
             {
                 var poignee = Evaluate(ref p);            // IMG:2D80 : call 69A9
@@ -4842,18 +5113,51 @@ public sealed class Machine
             {
                 var id = Memory.ReadWord(p);              // IMG:2DE5 : lodsw
                 p += 2;
+
+                // IMG:08048 — l'identifiant reserve ne decharge rien.
+                if (id == 0xFFFF)
+                {
+                    text = "op_3D decharge (identifiant nul)";
+                    return p;
+                }
+
+                // IMG:08050 — une tache ne decharge pas SON PROPRE programme :
+                // le compactage lui retirerait le bytecode sous les pieds.
+                // C'est aussi ce qui garantit que la passe des taches ne tue
+                // jamais la tache courante, et que le `p` recale plus bas
+                // designe toujours du code vivant.
+                if (Memory.ReadWord(Context - 0x10) == id)
+                {
+                    text = $"op_3D decharge la ressource {id:X} (la sienne — refuse)";
+                    _trace.Note(text);
+                    return p;
+                }
+
                 var res = _resources.FindIndex(r => r.Id == id);
-                if (res < 0)
+                if (res < 0)                              // IMG:0805C : IMG:08106 n'a rien trouve
                 {
                     text = $"op_3D decharge la ressource {id:X} (absente)";
                     _trace.Note(text);
                     return p;
                 }
 
-                var (_, adresse, longueur) = _resources[res];
-                _resources.RemoveAt(res);
-                Compacter(adresse, longueur);
-                text = $"op_3D decharge la ressource {id:X} : {longueur} o repris en {adresse:X5}";
+                // IMG:08078..08099 — la plage reprise va du debut de la
+                // ressource au debut de la SUIVANTE, et jusqu'a l'adresse de
+                // chargement s'il n'y en a pas au-dessus. Ce n'est pas la
+                // longueur declaree : un bloc rétréci (`IMG:07D4E`) laisse la
+                // sienne perimee, et c'est le voisin qui fait foi.
+                var adresse = _resources[res].Address;
+                var dessus = _loadPtr;
+                foreach (var r in _resources)
+                    if (r.Address > adresse && r.Address < dessus)
+                        dessus = r.Address;
+
+                var longueur = dessus - adresse;
+                _resources.RemoveAt(res);                 // IMG:07F4C : l'entree d'atprog
+                var recale = Compacter(adresse, longueur, id);
+                p -= recale;                              // le `script->pc -= length` du temoin
+                text = $"op_3D decharge la ressource {id:X} : {longueur} o repris en {adresse:X5}"
+                       + (recale != 0 ? $", PC recale de {recale} o" : "");
                 _trace.Note(text);
                 return p;
             }

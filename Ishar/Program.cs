@@ -549,6 +549,12 @@ Console.WriteLine($"budgets de pas epuises : {vm.BudgetsEpuises:N0}");
 Console.WriteLine($"enregistrements : {vm.Enregistrements.Pris:N0} pris, "
                   + $"{vm.Enregistrements.Rendus:N0} rendus, crete {vm.Enregistrements.Crete}"
                   + $", {vm.MaillonsAberrants:N0} maillon(s) aberrant(s)");
+Console.WriteLine($"compactage du tas : {vm.Compactages.Fois:N0} decharge(s), "
+                  + $"{vm.Compactages.Octets:N0} o repris dont {vm.Compactages.Deplaces:N0} deplaces, "
+                  + $"{vm.Compactages.Taches:N0} tache(s) emportee(s), "
+                  + $"{vm.Compactages.Lutins:N0}/{vm.Compactages.LutinsVus:N0} lutin(s) recorrige(s), "
+                  + $"{vm.Compactages.Recalages:N0} recalage(s) du PC, "
+                  + $"{vm.Compactages.Pendus:N0} pointeur(s) pendu(s)");
 Console.WriteLine($"modes d'operande franchis : {vm.ModesVus.Count(n => n > 0)} distinct(s),"
                   + $" {vm.ModesVus.Sum():N0} evaluation(s)");
 // Le recensement par opcode est tenu a part et ne coute rien : c'est lui, et

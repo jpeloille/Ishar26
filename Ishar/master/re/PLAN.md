@@ -294,26 +294,67 @@ mille tics. Trois pannes en sont sorties d'un coup, et la première n'avait rien
       quelques milliers de tics il atteint la zone des enregistrements et
       l'écrase. Le `+4` d'un enregistrement reçoit un morceau de contexte, la
       liste libre s'y perd, le réservoir tombe à sec, la création d'entités
-      s'arrête, l'exécution déraille. **C'est le compactage du tas
-      (`IMG:837D`/`IMG:803B`) qui manque** — listé depuis longtemps, classé
+      s'arrête, l'exécution déraille. **C'est le compactage de la ZONE DES
+      TÂCHES qui manque** — `IMG:083DC`/`IMG:083DE`, dans `killent`, la seule
+      chose qui fasse redescendre `ss:[0BD8]`. Listé depuis longtemps, classé
       « mémoire », sans qu'on sache qu'il rendait le jeu injouable.
       Pris sur le fait par `ISHAR_GUET=1`, un observateur sur `WriteWord` : une
       demi-journée de raisonnement n'avait pas trouvé ce qu'une pile d'appel a
       dit d'un coup.
-- [ ] **FINIR LE COMPACTAGE DU TAS** — `IMG:837D` / `IMG:803B`. Il n'est pas
-      absent, il est **à moitié porté**, et le §AZ nomme ce qui manque en
-      rapprochant les deux routines de `killent` et `shrinkprog` du C, ligne à
-      ligne. `Compacter` fait la copie, `_loadPtr` et les deux pointeurs
-      lointains `bp-0x14` / `bp-8` ; il ne fait pas les trois autres passes de
-      `IMG:7EE3` — le retrait de l'entrée d'`atprog` (`07F4C`..`07F71`), la mise
-      à mort des tâches dont l'identifiant est celui de la ressource déchargée
-      (`07FCE`/`07FD9`), et la correction des lutins `newad` / `data`
-      (`08012`..`08026`). `KillTask` rend l'entrée et vide les enregistrements
-      mais **ne descend pas la zone des tâches** (`083DC` / `083DE`) ni ne
-      corrige les `atent` survivants (`08402`) : `_contextesLibres` tient une
-      liste libre à la place, déviation assumée. Le C confirme au passage qu'il
-      n'y a **rien d'autre** : `ss:[0BD8]` (`alis.finent`) est un allocateur par
-      avancement dont `killent` est le seul mécanisme de reprise.
+
+      **Correction de lecture** : ce n'est pas `IMG:07EE3` (`IMG:0803B` /
+      `op_3D`), le compactage du **tas des ressources**, qui répare cela. Les
+      deux zones ne se touchent pas — celle des tâches monte depuis la table
+      d'objets vers le réservoir d'enregistrements, celle des ressources vit
+      au-dessus du bytecode. Ce qui a effectivement réparé le §AO, c'est
+      `_contextesLibres` : liste libre, meilleur ajustement, fusion des
+      voisins, rembobinage du sommet, avec `ISHAR_TAS=0` pour rejouer la panne.
+      La ligne ci-dessous est un autre travail.
+- [x] **LE COMPACTAGE DU TAS EST FINI** — `IMG:07EE3`, les cinq passes.
+      Le relevé « trois passes manquantes » en comptait une de trop : le retrait
+      de l'entrée d'`atprog` (`07F4C`..`07F71`) n'a jamais manqué — c'est le
+      `_resources.RemoveAt` de l'appelant, la table étant ici une liste et non
+      une zone à retasser. Manquaient **deux** passes, et elles sont posées :
+      la **mise à mort des tâches** dont l'identifiant est celui de la
+      ressource déchargée (`07FCE`/`07FD9`) et la **correction des lutins**
+      `newad` / `data` (`08012`..`08026`, `+0x08` et `+0x12` de chaque
+      enregistrement de chaîne d'affichage).
+
+      Trois choses en plus, que le rapprochement avec le C a fait apparaître :
+
+      - **Les deux refus de `IMG:0803B`.** `op_3D` (`IMG:02DE5`) ne fait que
+        ranger le mot en `ss:[0B04]` et **sauter** en `IMG:0803B` : les gardes
+        de celui-ci sont donc sur le chemin. `0xFFFF` ne décharge rien
+        (`08048`), et **une tâche ne décharge pas son propre programme**
+        (`08050`) — c'est aussi ce qui garantit que la passe des tâches ne tue
+        jamais la tâche courante.
+      - **La longueur reprise n'est pas la longueur déclarée** : `08078`..`08099`
+        prend l'écart jusqu'à la ressource **suivante**, et jusqu'à l'adresse de
+        chargement s'il n'y en a pas au-dessus. Sans effet aujourd'hui — les
+        deux coïncident — mais un bloc rétréci (`IMG:07D4E`) laisse la sienne
+        périmée.
+      - **Le compteur de programme vivant.** `bp-8` et `bp-6` sont corrigés,
+        donc `TaskBase` et les retours empilés se recalent seuls ; le `Pc`
+        linéaire de la tâche **en train de tourner**, lui, est tenu hors de la
+        mémoire de la VM. `Compacter` rend de combien son bloc est descendu et
+        `op_3D` en retranche autant à son `p` — c'est le
+        `script->pc -= length` du témoin, que ni le plan ni le portage
+        n'avaient relevé.
+
+      **Une divergence assumée, et c'est un défaut de l'original** : `IMG:07FDC`
+      reboucle sur `bx` alors que `IMG:08422` vient d'y ranger la tête de la
+      liste **libre** — la boucle s'en va parcourir les entrées mortes et lit
+      `es:[-0x10]`. Le témoin contourne par `entidx = prevent` ; ici le
+      successeur est lu **avant** la mise à mort.
+
+      `KillTask` reste inchangé : il **ne descend pas la zone des tâches**
+      (`083DC` / `083DE`) et ne corrige pas les `atent` survivants (`08402`) —
+      `_contextesLibres` (liste libre, meilleur ajustement, fusion des voisins,
+      rembobinage du sommet) tient à la place, déviation assumée. C'est cette
+      zone-là, pas le tas des ressources, qui cause le §AO : elle monte depuis
+      la table d'objets vers le réservoir d'enregistrements, quand le tas des
+      ressources vit **au-dessus** du bytecode. Les deux ne se touchent pas, et
+      le message `TAS SATURÉ` le dit désormais correctement.
 
       **Ce que le listing ajoute** (`AUDIT-ASM.md` §5.1) : `IMG:0837D` est le
       **cinquième appelant de la boucle d'interprétation** — le compactage
@@ -324,6 +365,19 @@ mille tics. Trois pannes en sont sorties d'un coup, et la première n'avait rien
       Le listing confirme aussi que c'est bien lui — `rep movsw` en `083DC`,
       `sub ss:[0BD8], dx` en `083DE`, et la taille recalculée
       `[0x12] + [0x16] + 0x34`, le même `0x34` que `CreateObjectFrom`.
+- [ ] **Les deux nouvelles passes ne sont pas encore ÉPROUVÉES.** L'intro les
+      franchit sans leur donner de travail, et le relevé le dit :
+      **5 décharges, 390 608 o repris dont 494 016 déplacés, 0 tâche emportée,
+      0 lutin recorrigé sur 0 vu, 0 recalage du PC, 0 pointeur pendu**.
+      `ISHAR_COMPACT=1` donne la raison, tic par tic : à chacune des cinq, la
+      **seule tâche vivante est la racine** (`0:0@0A880`, sous la zone
+      déplacée) et les **deux chaînes d'affichage sont vides**. Il n'y avait
+      personne à corriger. Un contrôle indépendant tourne après chaque
+      compactage — il balaie tout le réservoir, la liste libre exceptée, et
+      toutes les tâches, sans emprunter les chaînes que les passes suivent — et
+      il imprime `POINTEUR PENDU`. Pour trancher il faut une partie menée assez
+      loin pour qu'une ressource se décharge **sous** une tâche vivante ; c'est
+      la même partie que réclament le §2 et le §0.
 - [x] **Les verrous en attendant** : aucun maillon hors du réservoir n'entre
       dans une chaîne ni dans la liste libre, et chaque refus se compte. Un
       réservoir perdu devient une anomalie mesurée au lieu d'une partie ruinée.
