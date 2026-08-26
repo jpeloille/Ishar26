@@ -5667,8 +5667,9 @@ public sealed class Machine
                 Evaluate(ref p);                          // laisse le nom dans LastString
                 var nomConstruit = LastString;
                 var mode = Evaluate(ref p);
-                text = $"op_70 ouvre \"{nomConstruit}\" ({mode}) — "
-                       + (OuvrirFichier(nomConstruit) ? "ouvert" : "ABSENT");
+                text = $"op_70 ouvre \"{nomConstruit}\" (mode {mode:X4}) — "
+                       + (OuvrirFichier(nomConstruit, mode) ? "ouvert" : "ABSENT");
+                _trace.Note(text);
                 return p;
             }
 
@@ -5682,7 +5683,11 @@ public sealed class Machine
             // Le jeu y lit ses tables (`TAB1.FIC`) et y écrit ses sauvegardes.
             if (op == 0x70)
             {
-                text = $"op_70 ouvre \"{name}\" — {(OuvrirFichier(name) ? "ouvert" : "ABSENT")}";
+                // IMG:0638C — le mode est le mot qui SUIT la chaine.
+                var mode70 = (short)Memory.ReadWord(adresseChaine + octetsChaine);
+                text = $"op_70 ouvre \"{name}\" (mode {mode70:X4}) — "
+                       + (OuvrirFichier(name, mode70) ? "ouvert" : "ABSENT");
+                _trace.Note(text);
                 return p;
             }
 
@@ -5782,12 +5787,61 @@ public sealed class Machine
     private byte _qualite;              // op_D5 `cquality`
     private FileStream? _fichier;       // le fichier ouvert par op_70 `cfopen`
 
-    /// <summary>Ouvre un fichier du jeu pour <c>cfopen</c>. Rend faux s'il manque.</summary>
-    private bool OuvrirFichier(string nom)
+    /// <summary>
+    /// Ouvre un fichier du jeu pour <c>cfopen</c>. Rend faux s'il manque et que
+    /// le mode ne demande pas de le créer.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <c>IMG:01F97</c> — le mot qui suit le nom n'est pas décoratif : il porte
+    /// deux bits de création, lus dans cet ordre par le binaire.
+    /// </para>
+    /// <list type="bullet">
+    /// <item><c>0x200</c> (<c>IMG:01F9A</c>) : <c>AH=4Eh</c> cherche le fichier ;
+    ///       s'il MANQUE, <c>AH=3Ch</c> le crée et la routine s'arrête là.</item>
+    /// <item><c>0x400</c> (<c>IMG:01FAC</c>) : même recherche ; s'il EXISTE,
+    ///       <c>AH=3Ch</c> le recrée — donc le vide.</item>
+    /// </list>
+    /// <para>
+    /// Les deux ensemble donnent « toujours un fichier neuf », et c'est ce
+    /// qu'emploie la sauvegarde de partie. Sans eux il ne reste que
+    /// <c>AH=3Dh AL=2</c> en <c>IMG:01FE7</c>, qui n'ouvre que l'existant :
+    /// le jeu demandait le nom, écrivait ses <c>cfwritev</c>/<c>cfwriteb</c>
+    /// dans le vide, et aucune partie ne s'enregistrait jamais.
+    /// </para>
+    /// </remarks>
+    private bool OuvrirFichier(string nom, int mode)
     {
         _fichier?.Dispose();
         _fichier = null;
-        if (FindGameFile(nom) is not { } chemin)
+
+        var chemin = FindGameFile(nom);
+        var creer = chemin is null ? (mode & 0x200) != 0 : (mode & 0x400) != 0;
+        if (creer)
+        {
+            // On ne crée QUE dans le répertoire des sauvegardes — même règle
+            // que `cfcreat` et `cfdel`. Les données d'origine ne bougent pas.
+            if (CheminEcriture(nom) is not { } neuf)
+                return false;
+
+            try
+            {
+                File.WriteAllBytes(neuf, []);             // IMG:0210F, attribut nul
+                chemin = neuf;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException
+                                        or ArgumentException)
+            {
+                return false;
+            }
+        }
+
+        if (Environment.GetEnvironmentVariable("ISHAR_FICHIERS") == "1")
+            System.Console.Error.WriteLine(
+                $"FICHIER tic {Tick} : cfopen \"{nom}\" mode {mode:X4}"
+                + $" -> {chemin ?? "ABSENT"}{(creer ? " [cree]" : "")}");
+
+        if (chemin is null)
             return false;
 
         // Un fichier du répertoire des sauvegardes s'ouvre en LECTURE-ÉCRITURE,
