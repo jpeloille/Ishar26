@@ -1,0 +1,30 @@
+# Build .NET
+bin/
+obj/
+*.user
+*.suo
+
+# IDE
+.idea/
+.vs/
+.vscode/
+
+# Python (outils de rétro-ingénierie)
+.venv/
+__pycache__/
+*.pyc
+
+# --- Données du jeu d'origine : non redistribuables ---
+# Ishar © Silmarils. Copiez votre propre exemplaire du jeu dans
+# Ishar/master/Ishar/ pour faire tourner la VM.
+Ishar/master/Ishar/
+Ishar/master/Lisez-Moi.txt
+
+# Dérivés du binaire et des données d'origine
+Ishar/master/png/
+Ishar/master/re/out/io/
+Ishar/master/re/out/START.asm
+Ishar/master/re/out/START.unpacked.bin
+
+# Sorties d'exécution locales
+Ishar/master/sauvegardes/

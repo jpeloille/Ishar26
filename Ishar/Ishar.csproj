@@ -1,0 +1,27 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net10.0</TargetFramework>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <InvariantGlobalization>true</InvariantGlobalization>
+        <!-- Le canevas 320x200 est televerse vers la texture SDL par pointeur. -->
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <!-- Bindings managés SDL3 : API idiomatique (SDL.Init, SDL.CreateWindowAndRenderer, ...). -->
+        <PackageReference Include="SDL3-CS" Version="3.4.14.1"/>
+
+        <!-- Bibliothèques natives SDL3 livrées par NuGet : rien à installer sur la machine.
+             Elles atterrissent dans bin/<config>/<tfm>/runtimes/<rid>/native/ et sont résolues
+             automatiquement au lancement.
+             Pour alléger bin/, on peut ne garder que la ligne de son OS ; les trois sont nécessaires
+             pour publier vers les autres plateformes (dotnet publish -r win-x64, -r osx-arm64, ...). -->
+        <PackageReference Include="SDL3-CS.Linux" Version="3.4.14.1"/>
+        <PackageReference Include="SDL3-CS.Windows" Version="3.4.14.1"/>
+        <PackageReference Include="SDL3-CS.MacOS" Version="3.4.14.1"/>
+    </ItemGroup>
+
+</Project>

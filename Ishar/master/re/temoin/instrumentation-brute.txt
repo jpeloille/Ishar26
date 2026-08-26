@@ -1,0 +1,2223 @@
+
+======================================================================
+### 1. BASH — Add ALIS opcode names to OpcodeTable
+======================================================================
+python3 - <<'PY'
+import re, subprocess
+tbl = subprocess.run(['sed','-n','7065,7320p','/tmp/alis/src/opcodes.c'],capture_output=True,text=True).stdout
+names = {}
+for m in re.finditer(r'DECL_OPCODE\(0x([0-9a-f]{2}),\s*(\w+)', tbl):
+    names[int(m.group(1),16)] = m.group(2)
+assert len(names)==256, len(names)
+
+lines = []
+for base in range(0, 256, 4):
+    row = ", ".join(f'"{names[base+k]}"' for k in range(4))
+    lines.append(f'        {row},   // {base:02X}')
+block = "\n".join(lines)
+
+doc = '''
+    /// <summary>
+    /// Le nom d'origine de chaque opcode, indexé par sa valeur.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// La VM d'Ishar s'appelle <b>ALIS</b> — « Actor Language Integrated System ».
+    /// Silmarils l'a portée sur Atari ST, Amiga, Macintosh et PC en gardant le
+    /// même bytecode : les <c>.IO</c> du PC sont la compilation du même langage
+    /// que les <c>.AO</c> de l'Amiga. Le jeu de 256 opcodes est donc commun, et
+    /// ces noms sont ceux du projet <c>maestun/alis</c>, qui les a relevés sur
+    /// les versions 68000.
+    /// </para>
+    /// <para>
+    /// Ils servent de <b>second témoin</b>, pas d'autorité : en cas de désaccord
+    /// avec <c>START.EXE</c>, c'est le binaire PC qui tranche. Leur intérêt
+    /// immédiat est de rendre lisible ce que la trace franchit — <c>op_33</c>
+    /// ne dit rien, <c>cleave</c> dit qu'on quitte une sous-routine.
+    /// </para>
+    /// </remarks>
+    public static readonly string[] Names =
+    [
+%s
+    ];
+
+    /// <summary>Le nom d'origine de l'opcode, ou <c>op_XX</c> si la table est muette.</summary>
+    public static string Name(byte op) => Names[op];
+''' % block
+
+p='Ishar/Vm/OpcodeTable.cs'
+s=open(p).read()
+i = s.rindex('}')
+s = s[:i] + doc + s[i:]
+open(p,'w').write(s)
+print("noms ajoutes")
+PY
+tail -20 Ishar/Vm/OpcodeTable.cs
+
+======================================================================
+### 2. BASH — Patch alis to report VGA and rebuild
+======================================================================
+cd /tmp/alis && sed -i 's|case EPlatformPC:           return 2000;|case EPlatformPC:           return 2004; // VGA (START.EXE IMG:0F49 : ss:[2894]=5 -> +4)|' src/sys/sys.c && grep -n 'EPlatformPC:' src/sys/sys.c && cmake --build b -j8 > /tmp/alis-b2.log 2>&1 && echo REBUILD_OK
+
+======================================================================
+### 3. BASH — Show the reference trace around the scheduler switch
+======================================================================
+python3 - <<'PY'
+import re
+ORG=0x2be30
+lines=open('/tmp/alis-trace.txt', errors='replace').read().split('\n')
+# retrouver la ligne du pas 216 (cstop a rel 0x4eac -> pc 0x4ead)
+target=f"{ORG+0x4ead:06x}: 42: cstop"
+idx=[k for k,l in enumerate(lines) if target in l]
+print("occurrences:", idx[:5])
+k=idx[0]
+for l in lines[k-4:k+34]:
+    print("  ", l[:120])
+PY
+
+======================================================================
+### 4. BASH — Make both RNG seeds forceable
+======================================================================
+python3 - <<'PY'
+p='Ishar/Vm/Machine.cs'
+s=open(p).read()
+old = '''            // op_2A `crandom` (IMG:2B8E) : l'operande sert de graine ; a zero,
+            // c'est le materiel qui la fournit.
+            case 0x2A:
+            {
+                var graine = Evaluate(ref p);
+                _seed = graine != 0 ? (ushort)graine : (ushort)Environment.TickCount;
+                text = $"op_2A graine {_seed}";
+                return p;
+            }
+'''
+new = '''            // op_2A `crandom` (IMG:2AFC) : l'operande devient la graine ; a
+            // zero, la VM lit le mot bas du compteur de tics du BIOS, en
+            // 0040:006C — soit 18,2 pas par seconde depuis minuit. C'est ce
+            // qui rend une partie non reproductible ; ISHAR_SEED la fige, ce
+            // qui est indispensable pour comparer deux executions pas a pas.
+            case 0x2A:
+            {
+                var graine = Evaluate(ref p);
+                _seed = graine != 0
+                    ? (ushort)graine
+                    : (ushort)(Environment.GetEnvironmentVariable("ISHAR_SEED") is { } g
+                               && int.TryParse(g, out var fixe)
+                        ? fixe
+                        : Environment.TickCount64 * 182 / 10000);
+                text = $"op_2A graine {_seed}";
+                return p;
+            }
+'''
+assert old in s
+open(p,'w').write(s.replace(old,new,1))
+print("ok")
+PY
+cd /tmp/alis && python3 - <<'PY'
+p='src/sys/sys.c'
+s=open(p).read()
+s=s.replace("u16 sys_random(void) {\n    return rand() & 0xffff;",
+            "u16 sys_random(void) {\n    if (getenv(\"ALIS_SEED\")) return (u16)atoi(getenv(\"ALIS_SEED\"));\n    return rand() & 0xffff;")
+open(p,'w').write(s)
+PY
+cmake --build /tmp/alis/b -j8 > /tmp/alis-b3.log 2>&1 && echo ALIS_OK; dotnet build Ishar -v q --nologo 2>&1 | grep -E 'error|Build succ'
+
+======================================================================
+### 5. BASH — Add a frame counter and automatic key to alis
+======================================================================
+cd /tmp/alis && python3 - <<'PY'
+# Compteur d'images + touche automatique, pour comparer deux executions pas a pas.
+s=open('src/alis.c').read()
+old = '''        alis.varD5 = xread16(alis.atent + 4 + alis.varD5);
+        if (alis.varD5 == 0)
+        {
+            alis.script = ENTSCR(alis.varD5);
+            draw();'''
+new = '''        alis.varD5 = xread16(alis.atent + 4 + alis.varD5);
+        if (alis.varD5 == 0)
+        {
+            alis.script = ENTSCR(alis.varD5);
+            alis_frame_counter++;
+            draw();'''
+assert old in s
+s=s.replace(old,new,1)
+s=s.replace('int disalis = DEBUG_SCRIPT;','int disalis = DEBUG_SCRIPT;\nunsigned long alis_frame_counter = 0;',1) if 'int disalis = DEBUG_SCRIPT;' in s else s
+open('src/alis.c','w').write(s)
+
+t=open('src/sys/sys.c').read()
+old2='''u8 io_inkey(void)
+{'''
+new2='''extern unsigned long alis_frame_counter;
+
+u8 io_inkey(void)
+{
+    // ALIS_KEYFRAME=<n> : touche Entree a partir de la n-ieme image, pour
+    // rejouer une sequence sans interaction (comparaison de deux interpretes).
+    {
+        const char *kf = getenv("ALIS_KEYFRAME");
+        if (kf && alis_frame_counter >= (unsigned long)atol(kf))
+            return 0x1c;
+    }
+'''
+assert old2 in t
+open('src/sys/sys.c','w').write(t.replace(old2,new2,1))
+print("ok")
+PY
+grep -n 'alis_frame_counter' /tmp/alis/src/main.c /tmp/alis/src/alis.c | head; cmake --build /tmp/alis/b -j8 2>&1 | grep -E 'error|warning: implicit' | head -5; ls -la /tmp/alis/b/alis
+
+======================================================================
+### 6. BASH — Declare the counter and rebuild
+======================================================================
+cd /tmp/alis && sed -i 's|^extern s32 testIndex;|unsigned long alis_frame_counter = 0;\nextern s32 testIndex;|' src/alis.c && grep -n 'alis_frame_counter = 0' src/alis.c && cmake --build b -j8 2>&1 | grep -E '\berror\b' | head -5; echo "build done"; ls -la /tmp/alis/b/alis
+
+======================================================================
+### 7. BASH — Run the reference with an automatic keypress at frame 400
+======================================================================
+cd /tmp/alis && python3 - <<'PY'
+p='src/sys/sys.c'; s=open(p).read()
+s=s.replace('''        if (kf && alis_frame_counter >= (unsigned long)atol(kf))
+            return 0x1c;''',
+'''        if (kf) {
+            unsigned long n = (unsigned long)atol(kf);
+            if (alis_frame_counter >= n && alis_frame_counter < n + 2)
+                return 0x1c;
+        }''')
+open(p,'w').write(s)
+PY
+cmake --build b -j8 2>&1 | grep -E '\berror\b'; cd /tmp/ishar-data && ALIS_KEYFRAME=400 ALIS_SEED=4660 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout 120 /tmp/alis/b/alis -m -d /tmp/ishar-data > /tmp/alis-trace.txt 2>&1; grep -oP '^[\w.]+(?=\s\[)' /tmp/alis-trace.txt | sort | uniq -c; grep 'Loading script file' /tmp/alis-trace.txt | tail
+
+======================================================================
+### 8. BASH — Validate opcode shapes against the reference
+======================================================================
+sed -i '56,57{/^$/d}' Ishar/master/re/tracediff.py && sed -i 's/^    return "\\n".join(lignes)$/    return "\\n".join(lignes)\n/' Ishar/master/re/tracediff.py && ISHAR_SEED=4660 ISHAR_AUTOKEY=401 ISHAR_TRACE=/tmp/our-trace.txt dotnet run --project Ishar -- --boot Ishar/master/Ishar/MAIN.IO --frames 9000 > /dev/null 2>&1; python3 Ishar/master/re/tracediff.py /tmp/alis-trace.txt /tmp/our-trace.txt
+
+======================================================================
+### 9. BASH — Add PPM dumping to the reference implementation
+======================================================================
+cd /tmp/alis && python3 - <<'PY'
+p='src/sys/sys_sdl2.c'; s=open(p).read()
+old = '''void sys_render(pixelbuf_t buffer) {
+    
+    SDL_SemWait(render_sem);'''
+new = '''extern unsigned long alis_frame_counter;
+
+// ALIS_SHOTS=<repertoire>:<pas> : une image PPM tous les <pas> tours, pour
+// disposer d'un etalon au pixel et pas seulement a l'instruction.
+static void alis_dump_ppm(pixelbuf_t b)
+{
+    static long dernier = -1;
+    const char *spec = getenv("ALIS_SHOTS");
+    if (!spec || !b.data || !b.palette) return;
+    char rep[512]; long pas = 1;
+    const char *sep = strrchr(spec, ':');
+    if (!sep) return;
+    snprintf(rep, sizeof rep, "%.*s", (int)(sep - spec), spec);
+    pas = atol(sep + 1); if (pas < 1) pas = 1;
+    long n = (long)(alis_frame_counter / pas);
+    if (n == dernier) return;
+    dernier = n;
+    char chemin[600];
+    snprintf(chemin, sizeof chemin, "%s/tic%05lu.ppm", rep, alis_frame_counter);
+    FILE *f = fopen(chemin, "wb");
+    if (!f) return;
+    fprintf(f, "P6\\n%d %d\\n255\\n", b.w, b.h);
+    for (int i = 0; i < b.w * b.h; i++) {
+        u8 c = b.data[i];
+        fputc(b.palette[c * 4 + 0], f);
+        fputc(b.palette[c * 4 + 1], f);
+        fputc(b.palette[c * 4 + 2], f);
+    }
+    fclose(f);
+}
+
+void sys_render(pixelbuf_t buffer) {
+    
+    alis_dump_ppm(buffer);
+    SDL_SemWait(render_sem);'''
+assert old in s
+open(p,'w').write(s.replace(old,new,1))
+print("ok")
+PY
+cmake --build /tmp/alis/b -j8 2>&1 | grep -E '\berror\b' | head -5; echo "build ok"
+
+======================================================================
+### 10. BASH — Verify the index buffer keeps pixel identity
+======================================================================
+python3 - <<'PY'
+p='Ishar/IsharView.cs'; s=open(p).read()
+s=s.replace('            DrawSprite(b, colors);','            DrawSprite(b);',1)
+s=s.replace('    private void DrawSprite(in Machine.Blit b, uint[] colors)','    private void DrawSprite(in Machine.Blit b)',1)
+open(p,'w').write(s)
+PY
+dotnet build Ishar -v q --nologo 2>&1 | grep -E 'error|warning|Build succ'
+rm -rf /tmp/final2 && mkdir -p /tmp/final2 && SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy ISHAR_SEED=4660 ISHAR_AUTOKEY=401 ISHAR_SHOTS=/tmp/final2:20 timeout 200 dotnet run --project Ishar -- --frames 900 > /dev/null 2>&1
+python3 - <<'PY'
+from PIL import Image, ImageChops
+import os
+tot=0
+for n in (440,460,480,520,540,560,600,700,800,860):
+    a=f'/tmp/final2/tic{n:05d}.ppm'; b=f'/tmp/alis-shots/tic{n:05d}.ppm'
+    if not (os.path.exists(a) and os.path.exists(b)): print(n,"manquant"); continue
+    ia=Image.open(a).convert('RGB'); ib=Image.open(b).convert('RGB')
+    px=list(ImageChops.difference(ia,ib).getdata()); m=len(px)
+    d=sum(1 for p in px if max(p)>16); tot+=d
+    print(f"  tic {n:4d} : {d:5d}/{m} ({100.0*d/m:5.2f} %)")
+print("total ecarts :", tot)
+PY
+
+======================================================================
+### 11. BASH — Final documentation and full regression
+======================================================================
+python3 - <<'PY'
+p='Ishar/master/re/FINDINGS-SUITE.md'; s=open(p).read()
+old = '''### Ce que la comparaison ne couvre pas
+
+- **Le son**'''
+new = '''### La portée exacte de « zéro écart »
+
+Il faut lire ce résultat pour ce qu'il est : **48 opcodes sur 256**, ceux que
+l'introduction franchit, sur six scripts. Le monde du jeu en exerce un ensemble
+largement disjoint et non vérifié — les opcodes de carte (`cdefmap`, `csetmap`,
+`cputmap`, `ctexmap`, `cwalkmap`), les requêtes d'entités par classe
+(`cfindcla`, `cnearcla`, `cviewcla`), les fichiers (`cfopen`, `cfreadv`,
+`cfwritev` — les sauvegardes), la saisie (`csinput`, `cvinput`).
+
+La bonne nouvelle est que le banc, lui, ne demande rien de plus : une touche
+supplémentaire dans `ALIS_KEYFRAME` et `ISHAR_AUTOKEY` pousse les deux
+interprètes plus loin, et le même `tracediff.py` tranche. C'est le contrôle le
+moins cher qui reste à faire, et c'est là que vivent les 200 autres opcodes.
+
+De même, le tampon persistant n'est validé **que sur l'introduction**, qui en
+est le cas le plus favorable : elle est dominée par des fonds opaques plein
+écran retracés à chaque image, ce qui masque l'absence d'effacement sélectif.
+La vue de jeu, elle, fait bouger de petits sprites sur un fond fixe — il faut
+s'y attendre à des traînées tant que `ferase` et les fenêtres sales ne sont pas
+portés.
+
+### Ce que la comparaison ne couvre pas
+
+- **Le son**'''
+assert old in s
+open(p,'w').write(s.replace(old,new,1))
+print("ok")
+PY
+ISHAR_SEED=4660 ISHAR_AUTOKEY=401 ISHAR_TRACE=/tmp/our-trace.txt dotnet run --project Ishar -- --boot Ishar/master/Ishar/MAIN.IO --frames 9000 > /dev/null 2>&1
+echo "=== differentiel ==="; python3 Ishar/master/re/tracediff.py /tmp/alis-trace.txt /tmp/our-trace.txt | tail -4
+echo "=== codec ==="; dotnet run --project Ishar -- --verify-io Ishar/master/Ishar --reference Ishar/master/re/out/io 2>&1 | tail -1
+echo "=== modes ==="; dotnet run --project Ishar -- --vm-info 2>&1 | tail -1
+echo "=== compilation ==="; dotnet build Ishar -v q --nologo 2>&1 | grep -E 'Warning|Error'
+
+======================================================================
+### 12. BASH — Extend both harnesses to arbitrary key codes
+======================================================================
+python3 - <<'PY'
+p='Ishar/IsharView.cs'; s=open(p).read()
+s=s.replace('''    private readonly HashSet<int> _autoKeys = [];''',
+            '''    private readonly Dictionary<int, byte> _autoKeys = [];''')
+s=s.replace('''        if (Environment.GetEnvironmentVariable("ISHAR_AUTOKEY") is { Length: > 0 } touches)
+            foreach (var t in touches.Split(','))
+                if (int.TryParse(t, out var tic))
+                    _autoKeys.Add(tic);''',
+            '''        // ISHAR_AUTOKEY=tic[:code],… — voir Program.cs : le code est celui que
+        // le jeu reçoit, pas un code d'analyse.
+        if (Environment.GetEnvironmentVariable("ISHAR_AUTOKEY") is { Length: > 0 } touches)
+            foreach (var t in touches.Split(','))
+            {
+                var champs = t.Split(':');
+                if (!int.TryParse(champs[0], out var tic))
+                    continue;
+                _autoKeys[tic] = champs.Length > 1
+                    ? (byte)Convert.ToInt32(champs[1], champs[1].StartsWith("0x") ? 16 : 10)
+                    : (byte)0x0D;
+            }''')
+s=s.replace('''            if (_autoKeys.Contains(_ticks))
+                _machine.Clavier.Enfoncer(0x1C);          // code d'analyse d'Entree
+            else if (_autoKeys.Contains(_ticks - 2))
+                _machine.Clavier.Relacher(0x1C);''',
+            '''            if (_autoKeys.TryGetValue(_ticks, out var code))
+                _machine.Clavier.Enfoncer(_machine.Clavier.CodeAnalysePour(code));
+            else if (_autoKeys.TryGetValue(_ticks - 2, out var relachee))
+                _machine.Clavier.Relacher(_machine.Clavier.CodeAnalysePour(relachee));''')
+open(p,'w').write(s)
+print("ok")
+PY
+cd /tmp/alis && python3 - <<'PY'
+p='src/sys/sys.c'; s=open(p).read()
+s=s.replace('''        if (kf) {
+            unsigned long n = (unsigned long)atol(kf);
+            if (alis_frame_counter >= n && alis_frame_counter < n + 2)
+                return 0x1c;
+        }''',
+'''        // ALIS_KEYFRAME=image[:code],... — meme espace de codes que le jeu
+        // recoit (ASCII), pour rester comparable a l'autre interprete.
+        if (kf) {
+            char buf[256]; snprintf(buf, sizeof buf, "%s", kf);
+            for (char *tok = strtok(buf, ","); tok; tok = strtok(NULL, ",")) {
+                char *sep = strchr(tok, ':');
+                unsigned long n = (unsigned long)atol(tok);
+                int code = sep ? (int)strtol(sep + 1, NULL, 0) : 0x0d;
+                if (alis_frame_counter >= n && alis_frame_counter < n + 2)
+                    return (u8)code;
+            }
+        }''')
+open(p,'w').write(s)
+PY
+cmake --build /tmp/alis/b -j8 2>&1 | grep -E '\berror\b' | head -3; dotnet build Ishar -v q --nologo 2>&1 | grep -E 'error|Warning|Build succ'
+
+======================================================================
+### 13. BASH — Fix the trace format and re-diff
+======================================================================
+python3 - <<'PY'
+p='Ishar/Program.cs'; s=open(p).read()
+old='''        foreach (var (pc, opc, txt) in trace.Instructions)
+            w.WriteLine($"{pc - org:x6} {opc:x2} {OpcodeTable.Name(opc)} {txt}");'''
+new='''        foreach (var (pc, opc, txt) in trace.Instructions)
+        {
+            // Une ligne par pas : les textes qui portent une chaine du jeu
+            // peuvent contenir des sauts de ligne, qui casseraient le format.
+            var propre = txt.Replace('\\n', ' ').Replace('\\r', ' ');
+            w.WriteLine($"{pc - org:x6} {opc:x2} {OpcodeTable.Name(opc)} {propre}");
+        }'''
+assert old in s
+open(p,'w').write(s.replace(old,new,1))
+PY
+dotnet build Ishar -v q --nologo 2>&1 | grep -E 'error|Build succ'; ISHAR_SEED=4660 ISHAR_AUTOKEY=401:0x0d,901:0x0d ISHAR_TRACE=/tmp/our-trace2.txt dotnet run --project Ishar -- --boot Ishar/master/Ishar/MAIN.IO --frames 9000 > /dev/null 2>&1; python3 Ishar/master/re/tracediff.py /tmp/alis-trace2.txt /tmp/our-trace2.txt
+
+======================================================================
+### 14. BASH — Restore the six operands of cmusic and re-diff
+======================================================================
+python3 - <<'PY'
+p='Ishar/Vm/Machine.cs'; s=open(p).read()
+old = '''            // op_95 `cmusic` (IMG:06219) : un opérande, le bloc de musique. Le
+            // format de ces blocs — types 0x02 et 0x04 dans `IBOISHAR.IO` — n'est
+            // pas encore décodé ; on retient le numéro demandé.
+            case 0x95:
+            {
+                Son.Musique = Evaluate(ref p);
+                text = $"op_95 musique bloc {Son.Musique}";
+                return p;
+            }'''
+new = '''            // op_95 `cmusic` (IMG:06219) : le premier opérande est le bloc de
+            // musique — le gestionnaire le résout aussitôt (`call 0x60F6`) et
+            // teste son type. Mais il en consomme **six** en tout, ce que le
+            // différentiel a tranché : la référence avance de 15 octets là où un
+            // seul opérande n'en aurait pris que 3. Le format de ces blocs —
+            // types 0x02 et 0x04 dans `IBOISHAR.IO` — n'est pas encore décodé ;
+            // on retient le numéro demandé et on consomme le reste justement.
+            case 0x95:
+            {
+                Son.Musique = Evaluate(ref p);
+                var reglages = new short[5];
+                for (var k = 0; k < reglages.Length; k++)
+                    reglages[k] = Evaluate(ref p);
+
+                text = $"op_95 musique bloc {Son.Musique} ({string.Join(", ", reglages)})";
+                return p;
+            }'''
+assert old in s
+open(p,'w').write(s.replace(old,new,1))
+PY
+dotnet build Ishar -v q --nologo 2>&1 | grep -E 'error|Build succ'; ISHAR_SEED=4660 ISHAR_AUTOKEY=401:0x0d,901:0x0d ISHAR_TRACE=/tmp/our-trace2.txt dotnet run --project Ishar -- --boot Ishar/master/Ishar/MAIN.IO --frames 9000 > /dev/null 2>&1; python3 Ishar/master/re/tracediff.py /tmp/alis-trace2.txt /tmp/our-trace2.txt | head -14
+
+======================================================================
+### 15. BASH — Add audio dumping to the reference
+======================================================================
+cd /tmp/alis && sed -n '611,635p' src/sys/sys.c && python3 - <<'PY'
+p='src/sys/sys.c'; s=open(p).read()
+old='''void sys_audio_callback(void *userdata, u8 *s, s32 buffer_length)
+{'''
+new='''// ALIS_AUDIO=<fichier.raw> : grave le melange, pour comparer les tempos.
+static void alis_dump_audio(const u8 *s, s32 len)
+{
+    static FILE *f = NULL;
+    static int essaye = 0;
+    if (!essaye) { essaye = 1; const char *n = getenv("ALIS_AUDIO"); if (n) f = fopen(n, "wb"); }
+    if (f) { fwrite(s, 1, len, f); fflush(f); }
+}
+
+void sys_audio_callback(void *userdata, u8 *s, s32 buffer_length)
+{'''
+assert old in s
+s=s.replace(old,new,1)
+open(p,'w').write(s)
+PY
+grep -n 'return;$' /tmp/alis/src/sys/sys.c | awk -F: '$1>620 && $1<640'
+
+======================================================================
+### 16. BASH — Insert the dump call and rebuild
+======================================================================
+cd /tmp/alis && sed -n '925,936p' src/sys/sys.c && python3 - <<'PY'
+lignes=open('src/sys/sys.c').read().split('\n')
+# la ligne 935 (index 934) ferme sys_audio_callback
+assert lignes[934].strip()=='}', lignes[934]
+lignes.insert(934, '    alis_dump_audio(s, buffer_length_octets);')
+open('src/sys/sys.c','w').write('\n'.join(lignes))
+PY
+python3 - <<'PY'
+p='/tmp/alis/src/sys/sys.c'; s=open(p).read()
+s=s.replace('''    u16 *audio_buffer = (u16 *)s;
+    buffer_length >>= 1;''','''    u16 *audio_buffer = (u16 *)s;
+    const s32 buffer_length_octets = buffer_length;
+    buffer_length >>= 1;''',1)
+open(p,'w').write(s)
+PY
+cmake --build /tmp/alis/b -j8 2>&1 | grep -E '\berror\b' | head -3; echo "build ok"
+
+======================================================================
+### 17. BASH — Re-measure against the reference with effects in
+======================================================================
+python3 - <<'PY'
+p='Ishar/Vm/Musique.cs'; s=open(p).read()
+s=s.replace('''    public double Position;
+    public double Pas;
+    public int Periode;''','''    public double Position;
+    public int Periode;''')
+open(p,'w').write(s)
+PY
+dotnet build Ishar -v q --nologo 2>&1 | grep -E 'error|Warning' | head -3; ISHAR_SEED=4660 ISHAR_AUTOKEY=401:0x0d ISHAR_WAV=/tmp/titre.wav dotnet run --project Ishar -- --boot Ishar/master/Ishar/MAIN.IO --frames 6000 2>&1 | grep -E 'musique :'; python3 - <<'PY'
+import wave, array
+def env(e, t=1024):
+    return [ (sum(v*v for v in e[i*t:(i+1)*t])/t)**0.5 for i in range(len(e)//t) ]
+a=array.array('h'); a.frombytes(open('/tmp/alis-audio.raw','rb').read())
+w=wave.open('/tmp/titre.wav'); b=array.array('h'); b.frombytes(w.readframes(w.getnframes()))
+fe=44100/1024; ea,eb=env(a),env(b)
+def debut(e):
+    s=max(e)*0.15
+    return next((i for i in range(len(e)-40) if all(x>s for x in e[i:i+40])),0)
+da,db=debut(ea),debut(eb)
+def norm(v):
+    m=sum(v)/len(v); v=[x-m for x in v]; n=(sum(x*x for x in v))**0.5
+    return [x/n for x in v] if n else v
+for k in range(0,9):
+    t0=int(k*8*fe); la=norm(ea[da+t0:da+t0+int(8*fe)])
+    if len(la)<100: break
+    best=(-9,0)
+    for dec in range(-int(1.5*fe), int(1.5*fe)):
+        lb=norm(eb[db+t0+dec:db+t0+dec+len(la)])
+        if len(lb)!=len(la): continue
+        c=sum(x*y for x,y in zip(la,lb))
+        if c>best[0]: best=(c,dec)
+    print(f"  {k*8:3d}-{k*8+8:3d} s : correlation {best[0]:.3f} au decalage {best[1]/fe:+.2f} s")
+PY
+
+======================================================================
+### 18. BASH — Clean up and run the full regression
+======================================================================
+python3 - <<'PY'
+p='Ishar/Vm/Musique.cs'; s=open(p).read()
+s=s.replace('''        if ((voie.Type & 0x0F) is 1 or 2 or 3 or 5 or 6 or 0xA) Compteur++;
+''','')
+s=s.replace('''    /// <summary>Diagnostic : nombre d'effets appliqués.</summary>
+    public static long Compteur;
+
+''','')
+s=s.replace('''        + $"voies actives {_voies.Count(v => v.Active)}, effets {Compteur}, "
+        + $"{(_termine ? "ARRETE" : "en cours")}";''',
+            '''        + $"voies actives {_voies.Count(v => v.Active)}, "
+        + $"{(_termine ? "ARRETE" : "en cours")}";''')
+open(p,'w').write(s)
+PY
+python3 - <<'PY'
+p='Ishar/Vm/Machine.cs'; s=open(p).read()
+s=s.replace('''                           + $" ; partition {bloc + 6:X5}..{bloc + 6 + taille:X5} ({taille} o), "
+                           + $"{donnees[0]} motifs";''',
+            '''                           + $" ; {donnees[0]} motifs";''')
+open(p,'w').write(s)
+PY
+dotnet build Ishar -v q --nologo 2>&1 | grep -E 'error|Warning|Build succ'
+echo "=== differentiel introduction ===" && ISHAR_SEED=4660 ISHAR_AUTOKEY=401:0x0d ISHAR_TRACE=/tmp/t1.txt dotnet run --project Ishar -- --boot Ishar/master/Ishar/MAIN.IO --frames 9000 > /dev/null 2>&1 && python3 Ishar/master/re/tracediff.py /tmp/alis-trace.txt /tmp/t1.txt | tail -3
+echo "=== differentiel 7 scripts ===" && ISHAR_SEED=4660 ISHAR_AUTOKEY=401:0x0d,901:0x0d ISHAR_TRACE=/tmp/t2.txt dotnet run --project Ishar -- --boot Ishar/master/Ishar/MAIN.IO --frames 9000 > /dev/null 2>&1 && python3 Ishar/master/re/tracediff.py /tmp/alis-trace2.txt /tmp/t2.txt | tail -3
+echo "=== codec ===" && dotnet run --project Ishar -- --verify-io Ishar/master/Ishar --reference Ishar/master/re/out/io 2>&1 | tail -1
+dotnet run --project Ishar -- --vm-info 2>&1 | tail -1
+
+======================================================================
+### 19. BASH — Add note-event logging to both implementations
+======================================================================
+cd /tmp/alis && python3 - <<'PY'
+p='src/audio/music_v2.c'; s=open(p).read()
+old = '''u32 mv2_soundvoix(u32 noteat, sAudioVoice *voice)
+{
+    u32 notedata = xread32be(noteat);'''
+new = '''// ALIS_NOTES=<fichier> : journal des evenements de notes, pour comparer le
+// sequenceur d'un interprete a l'autre sans passer par l'audio.
+static FILE *alis_notes = NULL;
+static int alis_notes_essaye = 0;
+
+u32 mv2_soundvoix(u32 noteat, sAudioVoice *voice)
+{
+    u32 notedata = xread32be(noteat);
+    if (!alis_notes_essaye) {
+        alis_notes_essaye = 1;
+        const char *n = getenv("ALIS_NOTES");
+        if (n) alis_notes = fopen(n, "w");
+    }
+    if (alis_notes) {
+        int voie = (int)(voice - &mv2a.voices[0]);
+        fprintf(alis_notes, "%d %d %d %04x %02x %02x\\n",
+                mv2a.muptr, mv2a.mucnt, voie,
+                (unsigned)(notedata >> 16) & 0xffff,
+                (unsigned)(notedata >> 8) & 0xff,
+                (unsigned)notedata & 0xff);
+        fflush(alis_notes);
+    }'''
+assert old in s
+open(p,'w').write(s.replace(old,new,1))
+PY
+cmake --build /tmp/alis/b -j8 2>&1 | grep -E '\berror\b' | head -3; echo "alis ok"
+python3 - <<'PY'
+p='Ishar/Vm/Musique.cs'; s=open(p).read()
+old = '''        for (var k = 0; k < Voies; k++)
+            Declencher(_voies[k], adresse + k * 4);'''
+new = '''        for (var k = 0; k < Voies; k++)
+        {
+            // ISHAR_NOTES=<fichier> : le journal des évènements de notes.
+            // C'est lui qui compare les deux séquenceurs sans passer par
+            // l'audio — donc sans subir les écarts de ré-échantillonnage.
+            _journal?.WriteLine(
+                $"{_rang} {_ligne} {k} " +
+                $"{(_partition[adresse + k * 4] << 8) | _partition[adresse + k * 4 + 1]:x4} " +
+                $"{_partition[adresse + k * 4 + 2]:x2} {_partition[adresse + k * 4 + 3]:x2}");
+
+            Declencher(_voies[k], adresse + k * 4);
+        }'''
+assert old in s
+s = s.replace(old, new, 1)
+s = s.replace('''    private double _reste;              // accumulation vers le prochain tic à 50 Hz''',
+'''    private double _reste;              // accumulation vers le prochain tic à 50 Hz
+
+    private readonly TextWriter? _journal =
+        Environment.GetEnvironmentVariable("ISHAR_NOTES") is { Length: > 0 } f
+            ? new StreamWriter(f) { AutoFlush = true }
+            : null;''')
+open(p,'w').write(s)
+PY
+dotnet build Ishar -v q --nologo 2>&1 | grep -E 'error|Warning'
+
+======================================================================
+### 20. BASH — Separate music and effect volumes, re-verify
+======================================================================
+python3 - <<'PY'
+p='Ishar/Vm/Musique.cs'; s=open(p).read()
+s=s.replace('''    /// <summary>Vrai tant qu'un morceau joue.</summary>
+    public bool Joue => !_termine;''',
+'''    /// <summary>Vrai tant qu'un morceau joue.</summary>
+    public bool Joue => !_termine;
+
+    /// <summary>
+    /// <c>op_98 csetvolum</c> — le volume du morceau en cours.
+    /// </summary>
+    /// <remarks>
+    /// <c>csetvolum</c> écrit dans <c>ss:[0xCDB]</c> (<c>IMG:060E5</c>), la
+    /// case même que remplit le deuxième opérande de <c>cmusic</c> et que le
+    /// pilote relit en <c>cl</c> : c'est donc bien le volume de la musique.
+    /// L'autre case qu'il écrit, <c>ss:[0xDFE]</c>, est celle des bruitages.
+    /// Aucun script de l'introduction ne s'en sert — la voie est portée mais
+    /// n'a pas encore été exercée.
+    /// </remarks>
+    public void PoserVolume(int volume)
+    {
+        _volume = (volume >> 1) + 1;
+        if (_attaque <= 0 && _chute > 0 && _duree == 0)
+            return;                                       // en plein fondu : ne pas relever
+
+        _volumeGeneral = _volume;
+    }''')
+open(p,'w').write(s)
+PY
+python3 - <<'PY'
+p='Ishar/Vm/Son.cs'; s=open(p).read()
+s=s.replace('''    /// <summary>Volume général, <c>ss:[0xDFE]</c> — opcode <c>csetvolum</c>.</summary>
+    public byte Volume { get; set; } = 0x40;''',
+'''    /// <summary>
+    /// Volume des <b>bruitages</b>, <c>ss:[0xDFE]</c>. Celui de la musique est
+    /// une autre case, <c>ss:[0xCDB]</c>, que porte <see cref="Musique"/>.
+    /// </summary>
+    public byte Volume { get; set; } = 0x40;''')
+s=s.replace('''            var gain = Volume / 64.0;''','''            var gainBruitage = Volume / 64.0;''')
+s=s.replace('''                        v += (sbyte)d[index] / 256.0;''',
+            '''                        v += (sbyte)d[index] / 256.0 * gainBruitage;''')
+s=s.replace('''                tampon[i] = (short)Math.Clamp(v * gain * 24000, -32000, 32000);''',
+            '''                tampon[i] = (short)Math.Clamp(v * 24000, -32000, 32000);''')
+open(p,'w').write(s)
+PY
+python3 - <<'PY'
+p='Ishar/Vm/Machine.cs'; s=open(p).read()
+old='''                Son.Volume = (byte)Evaluate(ref p);
+                text = $"op_98 volume {Son.Volume}";'''
+new='''                var volume = (byte)Evaluate(ref p);
+                Son.Volume = volume;                      // ss:[0DFE] — les bruitages
+                Son.SousVerrou(() => Son.Lecteur.PoserVolume(volume));  // ss:[0CDB]
+                text = $"op_98 volume {volume}";'''
+assert old in s
+open(p,'w').write(s.replace(old,new,1))
+PY
+dotnet build Ishar -v q --nologo 2>&1 | grep -E 'error|Warning'; ISHAR_NOTES=/tmp/n2.txt ISHAR_WAV=/tmp/x.wav ISHAR_SEED=4660 ISHAR_AUTOKEY=401:0x0d dotnet run --project Ishar -- --boot Ishar/master/Ishar/MAIN.IO --frames 6000 2>&1 | grep 'musique :'; python3 -c "
+a=[l.rstrip() for l in open('/tmp/alis-notes.txt')]
+b=[l.rstrip() for l in open('/tmp/n2.txt')]
+n=min(len(a),len(b))
+print('premier ecart de notes :', next((k for k in range(n) if a[k]!=b[k]), None), f'({n} evenements)')"
+
+======================================================================
+### 21. BASH — Correct the documentation and run the final regression
+======================================================================
+python3 - <<'PY'
+p='Ishar/master/re/FINDINGS-SUITE.md'; s=open(p).read()
+old = r'''### Ce que la mesure dit
+
+Le second interprète a été instrumenté pour graver son mélange (`ALIS_AUDIO`),
+en regard de notre `ISHAR_WAV` :
+
+- les deux enveloppes, alignées sur le début de la musique, **corrèlent à 0,70
+  au décalage zéro** sur les huit premières secondes ;
+- nous parcourons 797 lignes en 83,5 s, soit **0,105 s par ligne** ; l'enveloppe
+  de la référence bat à **0,104 s**. Les tempos coïncident.
+
+Le morceau du titre tient les quatre voies pendant plus de quatre-vingt-dix
+secondes, jusqu'au douzième motif sur treize.'''
+
+new = r'''### Ce que la mesure dit : comparer les notes, pas le son
+
+Le premier réflexe a été de graver les deux mélanges et de corréler les
+enveloppes. Ça n'a rien donné de concluant : 0,70 au décalage zéro sur les huit
+premières secondes, puis 0,19 à 0,38 sur les huit fenêtres suivantes, avec un
+décalage qui oscille entre +0,81 s et −1,49 s. Une erreur de tempo dériverait
+**dans un sens** ; une oscillation ressemble à un corrélateur qui s'accroche à
+la mauvaise répétition d'un passage répétitif. La mesure était mauvaise, pas le
+lecteur — et ajouter les effets n'a pas déplacé un chiffre, ce qui aurait dû
+suffire à en douter.
+
+La bonne mesure ne passe pas par l'audio. Les deux interprètes journalisent
+leurs **évènements de notes** — motif, ligne, voie, période, timbre, commande,
+paramètre (`ISHAR_NOTES` et `ALIS_NOTES`) — et on compare les journaux. C'est
+immunisé contre le ré-échantillonnage, l'ordre d'écrêtage, la structure du
+mélangeur et la gigue de capture temps réel, c'est-à-dire contre tout ce qui
+rendait la corrélation inutile.
+
+```
+3008 évènements de notes — AUCUN ÉCART
+```
+
+752 lignes lues, quatre voies, sur treize motifs : même ordre, mêmes lignes,
+mêmes périodes, mêmes timbres, mêmes commandes. **Le séquenceur est exact.**
+Ce qui resterait d'audible tient au mélangeur, plus au séquenceur.
+
+Le tempo se contrôle par le calcul, et il tombe juste : 797 lignes en 83,5 s
+font **0,105 s par ligne**, quand l'enveloppe de la référence bat à 0,104 s.
+Le morceau du titre tient les quatre voies pendant plus de quatre-vingt-dix
+secondes, jusqu'au douzième motif sur treize.
+
+### Les effets : 700 applications, et c'est le bon compte
+
+700 semblait peu. Le décompte fait sur le journal des notes le confirme
+pourtant : la seule commande **continue** que ce morceau emploie est `0xA`, le
+glissando de volume, sur 140 lignes — à cinq tics par ligne, exactement 700. Les
+autres commandes présentes (`0xC` volume, `0xF` vitesse, `0xD` fin de motif)
+sont ponctuelles et n'agissent qu'à la lecture de la ligne. C'est pourquoi les
+porter n'a rien changé à l'oreille : leurs pas valent une unité de volume.'''
+assert old in s
+s = s.replace(old, new, 1)
+
+old2 = '''- **Les cinq voies de bruitage** (`IMG:08805`), dont nous n'avons qu'une.'''
+new2 = '''- **Les cinq voies de bruitage** (`IMG:08805`), dont nous n'avons qu'une.
+- **`csetvolum` en cours de morceau.** `IMG:060E5` écrit dans `ss:[0xCDB]`, la
+  case même que remplit le deuxième opérande de `cmusic` : c'est donc le volume
+  de la musique, et `ss:[0xDFE]` celui des bruitages. Les deux voies sont
+  portées séparément, mais aucun script de l'introduction n'appelle
+  `csetvolum` — la chose est écrite, pas éprouvée.'''
+assert old2 in s
+s = s.replace(old2, new2, 1)
+open(p,'w').write(s)
+print("ok")
+PY
+echo "=== controle final ==="; ISHAR_SEED=4660 ISHAR_AUTOKEY=401:0x0d,901:0x0d ISHAR_TRACE=/tmp/t2.txt dotnet run --project Ishar -- --boot Ishar/master/Ishar/MAIN.IO --frames 9000 > /dev/null 2>&1; python3 Ishar/master/re/tracediff.py /tmp/alis-trace2.txt /tmp/t2.txt | tail -3; dotnet run --project Ishar -- --verify-io Ishar/master/Ishar --reference Ishar/master/re/out/io 2>&1 | tail -1; dotnet run --project Ishar -- --vm-info 2>&1 | tail -1; dotnet build Ishar -v q --nologo 2>&1 | grep -E 'Warning|Error'
+
+======================================================================
+### 22. BASH — Correct the tone comment and run the final regression
+======================================================================
+python3 - <<'PY'
+p='Ishar/Vm/Son.cs'; s=open(p).read()
+old = '''                // La voix carrée, elle, ne passe pas par là : c'est le canal 2
+                // du PIT, un autre matériel. Sa fréquence est 1 193 182 /
+                // diviseur (IMG:08C32).'''
+new = '''                // La voix carrée ne passe pas par le grain ci-dessus : sur le
+                // haut-parleur c'est le canal 2 du PIT, un autre matériel, dont
+                // la fréquence vaut 1 193 182 / diviseur (IMG:08C32).
+                //
+                // Sur AdLib et Sound Blaster ce n'est PAS un carré du PIT mais
+                // une note de l'OPL : IMG:090E1 pose le niveau (registre 0x40)
+                // et IMG:09105 la hauteur (registres 0xA0/0xB0) à partir du même
+                // champ [di+0x0A]. Ce chemin-là n'est pas porté — `cding`, qui
+                // s'en sert, est encore au repli — et on rend le carré faute de
+                // mieux. À corriger le jour où l'OPL sera synthétisé.'''
+assert old in s
+open(p,'w').write(s.replace(old,new,1))
+PY
+python3 - <<'PY'
+p='Ishar/master/re/FINDINGS-SUITE.md'; s=open(p).read()
+old = '''- **Les cinq voies** du pilote Sound Blaster (`IMG:0B587` indexe des entrées de
+  dix-sept octets), là où nous n'en avons qu'une pour les bruitages.
+'''
+new = '''- **Les cinq voies** du pilote Sound Blaster (`IMG:0B587` indexe des entrées de
+  dix-sept octets), là où nous n'en avons qu'une pour les bruitages.
+- **La programmation du DMA elle-même** (ports `0x0A`, `0x0B`, `0x0C`, `0x83`),
+  non lue : ce qui est établi, c'est le pas de ré-échantillonnage, la cadence et
+  la largeur de la sortie, pas la mécanique du transfert.
+- **Le ton FM.** `cding` produit un carré du PIT sur le haut-parleur, mais une
+  note de l'OPL sur les deux autres cartes — `IMG:090E1` pose le niveau
+  (registre `0x40`), `IMG:09105` la hauteur (registres `0xA0`/`0xB0`), depuis le
+  même champ `[di+0x0A]`. Ce chemin n'est pas porté ; `cding` reste au repli.
+'''
+assert old in s
+s=s.replace(old,new,1)
+old2='''`[0xD3] = 12000`, valeur dont `IMG:0B31D` tire le diviseur du PIT
+(`1 193 180 / 12 000 = 99`).'''
+new2='''`[0xD3] = 12000`, valeur dont `IMG:0B31D` tire le diviseur du PIT
+(`1 193 180 / 12 000 = 99`). Aucune écriture sur cette case n'existe dans toute
+l'image — c'est une constante, pas un réglage.'''
+if old2 in s: s=s.replace(old2,new2,1)
+open(p,'w').write(s)
+print("ok")
+PY
+dotnet build Ishar -v q --nologo 2>&1 | grep -E 'error|Warning|Error'; ISHAR_SEED=4660 ISHAR_AUTOKEY=401:0x0d ISHAR_TRACE=/tmp/t1.txt dotnet run --project Ishar -- --boot Ishar/master/Ishar/MAIN.IO --frames 9000 > /dev/null 2>&1; python3 Ishar/master/re/tracediff.py /tmp/alis-trace.txt /tmp/t1.txt | tail -3; dotnet run --project Ishar -- --verify-io Ishar/master/Ishar --reference Ishar/master/re/out/io 2>&1 | tail -1
+
+======================================================================
+### 23. BASH — Compare spectra against the reference
+======================================================================
+python3 - <<'PY'
+import numpy as np, wave, array
+def lire_wav(p):
+    w=wave.open(p); n=w.getnframes()
+    return np.frombuffer(w.readframes(n), dtype='<i2').astype(float)
+ref = np.frombuffer(open('/tmp/alis-audio.raw','rb').read(), dtype='<i2').astype(float)
+srcs = {'reference': ref[int(20*44100):int(24*44100)]}
+for dev in ('B','A'):
+    x = lire_wav(f'/tmp/sb-{dev}.wav')
+    srcs[{'B':'nous SoundBlaster','A':'nous AdLib'}[dev]] = x[int(30*44100):int(34*44100)]
+
+bandes = [(0,1000),(1000,3000),(3000,6000),(6000,11000),(11000,22050)]
+print(f"{'source':20s} " + "  ".join(f"{a//1000}-{b//1000}k" for a,b in bandes))
+for nom, x in srcs.items():
+    if len(x)==0: continue
+    X = np.abs(np.fft.rfft(x*np.hanning(len(x))))**2
+    f = np.fft.rfftfreq(len(x), 1/44100)
+    tot = X.sum()
+    parts=[]
+    for a,b in bandes:
+        m=(f>=a)&(f<b)
+        parts.append(f"{100*X[m].sum()/tot:6.2f}%")
+    print(f"{nom:20s} " + "  ".join(parts))
+PY
+
+======================================================================
+### 24. BASH — Compare pitch at the same point of the song
+======================================================================
+python3 - <<'PY'
+import numpy as np, wave
+def lire(p):
+    w=wave.open(p); return np.frombuffer(w.readframes(w.getnframes()), dtype='<i2').astype(float)
+ref = np.frombuffer(open('/tmp/alis-audio.raw','rb').read(), dtype='<i2').astype(float)
+nous = lire('/tmp/sb-A.wav')          # sans la tenue a 12 kHz, pour isoler la hauteur
+# debuts de musique mesures : reference 10.94 s, nous 9.03 s
+dref, dnous = 10.94, 9.03
+for t in (6.0, 20.0):
+    a = ref[int((dref+t)*44100):int((dref+t+3)*44100)]
+    b = nous[int((dnous+t)*44100):int((dnous+t+3)*44100)]
+    for nom, x in (("reference", a), ("nous     ", b)):
+        X = np.abs(np.fft.rfft(x*np.hanning(len(x))))
+        f = np.fft.rfftfreq(len(x), 1/44100)
+        m = f < 8000
+        X, f = X[m], f[m]
+        centroide = (f*X**2).sum()/(X**2).sum()
+        pics = f[np.argsort(X)[-6:]][::-1]
+        print(f"  t={t:4.1f}s {nom} : centroide {centroide:7.1f} Hz   pics {np.round(sorted(pics))}")
+    print()
+PY
+
+======================================================================
+### 25. BASH — Measure DC offset and band distribution
+======================================================================
+python3 - <<'PY'
+import numpy as np, wave
+def lire(p):
+    w=wave.open(p); return np.frombuffer(w.readframes(w.getnframes()), dtype='<i2').astype(float)
+ref = np.frombuffer(open('/tmp/alis-audio.raw','rb').read(), dtype='<i2').astype(float)
+nous = lire('/tmp/sb-A.wav')
+dref, dnous = 10.94, 9.03
+bandes=[(0,200),(200,1000),(1000,3000),(3000,6000),(6000,22050)]
+print(f"{'source':12s} {'moyenne':>9s} {'rms':>7s}  " + "  ".join(f"{a}-{b}" for a,b in bandes))
+for t in (6.0, 20.0, 40.0):
+    for nom, x, d in (("reference", ref, dref), ("nous", nous, dnous)):
+        seg = x[int((d+t)*44100):int((d+t+3)*44100)]
+        if len(seg)<1000: continue
+        X=np.abs(np.fft.rfft(seg*np.hanning(len(seg))))**2
+        f=np.fft.rfftfreq(len(seg),1/44100); tot=X.sum()
+        parts=[f"{100*X[(f>=a)&(f<b)].sum()/tot:5.1f}%" for a,b in bandes]
+        print(f"t={t:4.0f} {nom:9s} {seg.mean():9.1f} {seg.std():7.0f}  " + "  ".join(parts))
+    print()
+PY
+
+======================================================================
+### 26. BASH — Measure with unsigned instrument samples
+======================================================================
+python3 - <<'PY'
+p='Ishar/Vm/Musique.cs'; s=open(p).read()
+old = '''        return (sbyte)t.Donnees[index] / 128.0 * gain / Voies;'''
+new = '''        return (t.Donnees[index] - 128) / 128.0 * gain / Voies;'''
+assert old in s
+open(p,'w').write(s.replace(old,new,1))
+PY
+dotnet build Ishar -v q --nologo 2>&1 | grep -E 'error'; ISHAR_SON=A ISHAR_SEED=4660 ISHAR_AUTOKEY=401:0x0d ISHAR_WAV=/tmp/ns.wav dotnet run --project Ishar -- --boot Ishar/master/Ishar/MAIN.IO --frames 4000 > /dev/null 2>&1; python3 - <<'EOF'
+import numpy as np, wave
+def lire(p):
+    w=wave.open(p); return np.frombuffer(w.readframes(w.getnframes()), dtype='<i2').astype(float)
+ref=np.frombuffer(open('/tmp/alis-audio.raw','rb').read(),dtype='<i2').astype(float)
+nous=lire('/tmp/ns.wav')
+bandes=[(0,200),(200,1000),(1000,3000),(3000,6000),(6000,22050)]
+print(f"{'source':22s} " + "  ".join(f"{a}-{b}" for a,b in bandes))
+for t in (20.0, 40.0):
+    for nom,x,d in (("reference",ref,10.94),("nous non signes",nous,9.03)):
+        seg=x[int((d+t)*44100):int((d+t+3)*44100)]
+        if len(seg)<1000: continue
+        X=np.abs(np.fft.rfft(seg*np.hanning(len(seg))))**2
+        f=np.fft.rfftfreq(len(seg),1/44100); tot=X.sum()
+        print(f"t={t:4.0f} {nom:17s} " + "  ".join(f"{100*X[(f>=a)&(f<b)].sum()/tot:5.1f}%" for a,b in bandes))
+    print()
+EOF
+
+======================================================================
+### 27. BASH — Log the sample bytes the reference feeds its mixer
+======================================================================
+cd /tmp/alis && python3 - <<'PY'
+p='src/audio/music_v2.c'; s=open(p).read()
+old = '''        // NOTE: longsam1 counts DOWN, so startsam1+longsam1 reads backward.
+        // samoffset converts to forward position within the sample data.
+        s32 samoffset = smpendX - (startsam1 + longsam1);
+        s8 sam = xread8(startsam1 + samoffset - 0x10);'''
+new = '''        // NOTE: longsam1 counts DOWN, so startsam1+longsam1 reads backward.
+        // samoffset converts to forward position within the sample data.
+        s32 samoffset = smpendX - (startsam1 + longsam1);
+        s8 sam = xread8(startsam1 + samoffset - 0x10);
+        {   // ALIS_SAM=<fichier> : les 64 premiers octets lus, avec leur adresse
+            static FILE *fs = NULL; static int essaye = 0, reste = 64;
+            if (!essaye) { essaye = 1; const char *n = getenv("ALIS_SAM"); if (n) fs = fopen(n, "w"); }
+            if (fs && reste > 0 && voice == &mv2a.voices[0] && volsam2 > 0) {
+                fprintf(fs, "adr %06x  base %06x  fin %06x  long %06x  sam %4d (brut %02x)\\n",
+                        (unsigned)(startsam1 + samoffset - 0x10), (unsigned)smpbegX,
+                        (unsigned)smpendX, (unsigned)lengthX, (int)sam,
+                        (unsigned)(u8)xread8(startsam1 + samoffset - 0x10));
+                fflush(fs); reste--;
+            }
+        }'''
+assert old in s
+open(p,'w').write(s.replace(old,new,1))
+PY
+cmake --build /tmp/alis/b -j8 2>&1 | grep -E '\berror\b' | head -3; cd /tmp/ishar-data && ALIS_SAM=/tmp/alis-sam.txt ALIS_KEYFRAME=400:0x0d ALIS_SEED=4660 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy timeout 60 /tmp/alis/b/alis /tmp/ishar-data > /dev/null 2>&1; head -20 /tmp/alis-sam.txt
+
+======================================================================
+### 28. BASH — Implement 4-bit instruments and measure
+======================================================================
+python3 - <<'PY'
+p='Ishar/Vm/Musique.cs'; s=open(p).read()
+
+old = '''/// [0x10..] les échantillons, huit bits SIGNÉS
+/// </code>
+/// Signés : la courbe <c>0a 08 06 03 ff fb f7 f3</c> ne traverse zéro que dans
+/// cette lecture — non signée, elle sauterait de 3 à 255.
+/// </remarks>'''
+new = '''/// [0x10..] les échantillons, <b>deux par octet</b> : quartet de poids fort
+///          d'abord, valeurs de 0 à 15 centrées sur 7,5
+/// </code>
+/// <para>
+/// Quatre bits, et non huit — c'est ce que les données montrent sans ambiguïté.
+/// Le silence du début d'un timbre s'écrit <c>78 78 78 78</c> : en quartets
+/// c'est 7, 8, 7, 8, les deux valeurs qui encadrent le centre. En octets ce
+/// serait un carré à pleine amplitude. Et au milieu d'un son, <c>ba a9 64 33 24
+/// 6b bc a8</c> donne 11, 10, 10, 9, 6, 4, 3, 3, 2, 4, 6, 11, 11, 12, 10, 8 —
+/// une oscillation lisse.
+/// </para>
+/// <para>
+/// Mesuré sur les dix timbres de <c>IBOISHAR.IO</c>, part de l'énergie sous
+/// 1 kHz : <b>86 à 96 %</b> en quartets, contre 17 à 38 % en octets. Neuf sur
+/// dix tranchent dans le même sens. Le dixième (le timbre 7) ne s'explique que
+/// lu en octets signés — une exception non résolue, notée au §Y.
+/// </para>
+/// <para>
+/// Les blocs de bruitage, eux (type <c>0x01</c>, <see cref="Echantillon"/>),
+/// sont bien des octets signés : leur courbe <c>0a 08 06 03 ff fb f7 f3</c> ne
+/// traverse zéro que dans cette lecture-là. Les deux formats coexistent.
+/// </para>
+/// </remarks>'''
+assert old in s
+s = s.replace(old, new, 1)
+
+old2 = '''        var fin = longueur - 0x20;
+        if (fin <= 0 || bloc + 0x10 + fin > memoire.Size)
+            return null;
+
+        var donnees = new byte[fin];
+        for (var i = 0; i < fin; i++)
+            donnees[i] = memoire.ReadByte(bloc + 0x10 + i);
+
+        var boucle = finBoucle - debutBoucle;
+        return new Timbre(donnees, fin, boucle > 1 ? boucle : 0);'''
+new2 = '''        var octets = longueur - 0x20;
+        if (octets <= 0 || bloc + 0x10 + octets > memoire.Size)
+            return null;
+
+        // Deux échantillons par octet : les longueurs de l'en-tête sont en
+        // octets, celles de la lecture en échantillons — d'où le doublement.
+        var donnees = new byte[octets * 2];
+        for (var i = 0; i < octets; i++)
+        {
+            var o = memoire.ReadByte(bloc + 0x10 + i);
+            donnees[i * 2] = (byte)(o >> 4);
+            donnees[i * 2 + 1] = (byte)(o & 0x0F);
+        }
+
+        var boucle = (finBoucle - debutBoucle) * 2;
+        return new Timbre(donnees, octets * 2, boucle > 2 ? boucle : 0);'''
+assert old2 in s
+s = s.replace(old2, new2, 1)
+
+old3 = '''        return (t.Donnees[index] - 128) / 128.0 * gain / Voies;'''
+new3 = '''        // Quatre bits centrés sur 7,5 : le silence oscille entre 7 et 8.
+        return (t.Donnees[index] - 7.5) / 8.0 * gain / Voies;'''
+assert old3 in s
+s = s.replace(old3, new3, 1)
+open(p,'w').write(s)
+print("ok")
+PY
+dotnet build Ishar -v q --nologo 2>&1 | grep -E 'error|Warning'; ISHAR_SON=A ISHAR_SEED=4660 ISHAR_AUTOKEY=401:0x0d ISHAR_WAV=/tmp/q.wav dotnet run --project Ishar -- --boot Ishar/master/Ishar/MAIN.IO --frames 4000 2>&1 | grep 'musique :'; python3 - <<'EOF'
+import numpy as np, wave
+def lire(p):
+    w=wave.open(p); return np.frombuffer(w.readframes(w.getnframes()), dtype='<i2').astype(float)
+ref=np.frombuffer(open('/tmp/alis-audio.raw','rb').read(),dtype='<i2').astype(float)
+nous=lire('/tmp/q.wav')
+bandes=[(0,200),(200,1000),(1000,3000),(3000,6000),(6000,22050)]
+print(f"{'source':20s} " + "  ".join(f"{a}-{b}" for a,b in bandes))
+for t in (20.0, 40.0):
+    for nom,x,d in (("reference",ref,10.94),("nous quartets",nous,9.03)):
+        seg=x[int((d+t)*44100):int((d+t+3)*44100)]
+        if len(seg)<1000: continue
+        X=np.abs(np.fft.rfft(seg*np.hanning(len(seg))))**2
+        f=np.fft.rfftfreq(len(seg),1/44100); tot=X.sum()
+        print(f"t={t:4.0f} {nom:15s} " + "  ".join(f"{100*X[(f>=a)&(f<b)].sum()/tot:5.1f}%" for a,b in bandes))
+    print()
+EOF
+
+======================================================================
+### 29. BASH — Apply the format flag and measure
+======================================================================
+python3 - <<'PY'
+p='Ishar/Vm/Musique.cs'; s=open(p).read()
+old = '''        var octets = longueur - 0x20;
+        if (octets <= 0 || bloc + 0x10 + octets > memoire.Size)
+            return null;
+
+        // Deux échantillons par octet : les longueurs de l'en-tête sont en
+        // octets, celles de la lecture en échantillons — d'où le doublement.
+        var donnees = new byte[octets * 2];
+        for (var i = 0; i < octets; i++)
+        {
+            var o = memoire.ReadByte(bloc + 0x10 + i);
+            donnees[i * 2] = (byte)(o >> 4);
+            donnees[i * 2 + 1] = (byte)(o & 0x0F);
+        }
+
+        var boucle = (finBoucle - debutBoucle) * 2;
+        return new Timbre(donnees, octets * 2, boucle > 2 ? boucle : 0);'''
+new = '''        var octets = longueur - 0x20;
+        if (octets <= 0 || bloc + 0x10 + octets > memoire.Size)
+            return null;
+
+        // [+6] distingue les deux formats — c'est le seul champ d'en-tête qui
+        // varie d'un timbre à l'autre dans IBOISHAR, et il sépare exactement
+        // les deux familles que la mesure isole.
+        var quatreBits = memoire.ReadWord(bloc + 6) != 0;
+
+        byte[] donnees;
+        if (quatreBits)
+        {
+            // Deux échantillons par octet : les longueurs de l'en-tête sont en
+            // octets, celles de la lecture en échantillons — d'où le doublement.
+            donnees = new byte[octets * 2];
+            for (var i = 0; i < octets; i++)
+            {
+                var o = memoire.ReadByte(bloc + 0x10 + i);
+                donnees[i * 2] = (byte)(o >> 4);
+                donnees[i * 2 + 1] = (byte)(o & 0x0F);
+            }
+        }
+        else
+        {
+            // Huit bits signés, ramenés sur la même échelle de seize niveaux
+            // pour que la lecture soit commune.
+            donnees = new byte[octets];
+            for (var i = 0; i < octets; i++)
+                donnees[i] = (byte)(((sbyte)memoire.ReadByte(bloc + 0x10 + i) >> 4) + 8);
+        }
+
+        var facteur = quatreBits ? 2 : 1;
+        var boucle = (finBoucle - debutBoucle) * facteur;
+        return new Timbre(donnees, octets * facteur, boucle > facteur ? boucle : 0);'''
+assert old in s
+open(p,'w').write(s.replace(old,new,1))
+PY
+dotnet build Ishar -v q --nologo 2>&1 | grep -E 'error|Warning'; ISHAR_SON=A ISHAR_SEED=4660 ISHAR_AUTOKEY=401:0x0d ISHAR_WAV=/tmp/q2.wav dotnet run --project Ishar -- --boot Ishar/master/Ishar/MAIN.IO --frames 4000 > /dev/null 2>&1; python3 - <<'EOF'
+import numpy as np, wave
+def lire(p):
+    w=wave.open(p); return np.frombuffer(w.readframes(w.getnframes()), dtype='<i2').astype(float)
+ref=np.frombuffer(open('/tmp/alis-audio.raw','rb').read(),dtype='<i2').astype(float)
+nous=lire('/tmp/q2.wav')
+bandes=[(0,200),(200,1000),(1000,3000),(3000,6000),(6000,22050)]
+print(f"{'source':20s} " + "  ".join(f"{a}-{b}" for a,b in bandes))
+for t in (20.0, 40.0, 60.0):
+    for nom,x,d in (("reference",ref,10.94),("nous",nous,9.03)):
+        seg=x[int((d+t)*44100):int((d+t+3)*44100)]
+        if len(seg)<1000: continue
+        X=np.abs(np.fft.rfft(seg*np.hanning(len(seg))))**2
+        f=np.fft.rfftfreq(len(seg),1/44100); tot=X.sum()
+        print(f"t={t:4.0f} {nom:15s} " + "  ".join(f"{100*X[(f>=a)&(f<b)].sum()/tot:5.1f}%" for a,b in bandes))
+    print()
+EOF
+
+======================================================================
+### 30. BASH — Fix the sample-count reading and measure
+======================================================================
+python3 - <<'PY'
+p='Ishar/Vm/Musique.cs'; s=open(p).read()
+old = '''        var octets = longueur - 0x20;
+        if (octets <= 0 || bloc + 0x10 + octets > memoire.Size)
+            return null;
+
+        // [+6] distingue les deux formats — c'est le seul champ d'en-tête qui
+        // varie d'un timbre à l'autre dans IBOISHAR, et il sépare exactement
+        // les deux familles que la mesure isole.
+        var quatreBits = memoire.ReadWord(bloc + 6) != 0;
+
+        byte[] donnees;
+        if (quatreBits)
+        {
+            // Deux échantillons par octet : les longueurs de l'en-tête sont en
+            // octets, celles de la lecture en échantillons — d'où le doublement.
+            donnees = new byte[octets * 2];
+            for (var i = 0; i < octets; i++)
+            {
+                var o = memoire.ReadByte(bloc + 0x10 + i);
+                donnees[i * 2] = (byte)(o >> 4);
+                donnees[i * 2 + 1] = (byte)(o & 0x0F);
+            }
+        }
+        else
+        {
+            // Huit bits signés, ramenés sur la même échelle de seize niveaux
+            // pour que la lecture soit commune.
+            donnees = new byte[octets];
+            for (var i = 0; i < octets; i++)
+                donnees[i] = (byte)(((sbyte)memoire.ReadByte(bloc + 0x10 + i) >> 4) + 8);
+        }
+
+        var facteur = quatreBits ? 2 : 1;
+        var boucle = (finBoucle - debutBoucle) * facteur;
+        return new Timbre(donnees, octets * facteur, boucle > facteur ? boucle : 0);'''
+new = '''        // La longueur de l'en-tête compte des ÉCHANTILLONS, pas des octets.
+        // C'est la structure du timbre 1 qui le montre : sur 12 234 échantillons
+        // annoncés, la mesure trouve 12 230 quartets de son réel — puis, si l'on
+        // lit deux fois plus loin, autant de zéros. Les quartets n'occupent donc
+        // que la moitié en octets, et lire la longueur comme un compte d'octets
+        // faisait jouer douze mille zéros : une valeur constante, tenue, soit
+        // une composante continue à −0,94 de pleine échelle.
+        var echantillons = longueur - 0x20;
+
+        // [+6] distingue les deux formats — c'est le seul champ d'en-tête qui
+        // varie d'un timbre à l'autre dans IBOISHAR, et il sépare exactement les
+        // deux familles que la mesure isole.
+        var quatreBits = memoire.ReadWord(bloc + 6) != 0;
+        var octets = quatreBits ? (echantillons + 1) / 2 : echantillons;
+        if (echantillons <= 0 || bloc + 0x10 + octets > memoire.Size)
+            return null;
+
+        var donnees = new byte[echantillons];
+        if (quatreBits)
+        {
+            for (var i = 0; i < octets; i++)
+            {
+                var o = memoire.ReadByte(bloc + 0x10 + i);
+                if (i * 2 < echantillons) donnees[i * 2] = (byte)(o >> 4);
+                if (i * 2 + 1 < echantillons) donnees[i * 2 + 1] = (byte)(o & 0x0F);
+            }
+        }
+        else
+        {
+            // Huit bits signés, ramenés sur la même échelle de seize niveaux
+            // pour que la lecture soit commune.
+            for (var i = 0; i < echantillons; i++)
+                donnees[i] = (byte)(((sbyte)memoire.ReadByte(bloc + 0x10 + i) >> 4) + 8);
+        }
+
+        var boucle = finBoucle - debutBoucle;
+        return new Timbre(donnees, echantillons, boucle > 1 ? boucle : 0);'''
+assert old in s
+open(p,'w').write(s.replace(old,new,1))
+PY
+dotnet build Ishar -v q --nologo 2>&1 | grep -E 'error|Warning'; ISHAR_SON=A ISHAR_SEED=4660 ISHAR_AUTOKEY=401:0x0d ISHAR_WAV=/tmp/q3.wav dotnet run --project Ishar -- --boot Ishar/master/Ishar/MAIN.IO --frames 4000 > /dev/null 2>&1; python3 - <<'EOF'
+import numpy as np, wave
+def lire(p):
+    w=wave.open(p); return np.frombuffer(w.readframes(w.getnframes()),dtype='<i2').astype(float)
+ref=np.frombuffer(open('/tmp/alis-audio.raw','rb').read(),dtype='<i2').astype(float)
+nous=lire('/tmp/q3.wav')
+bandes=[(0,200),(200,1000),(1000,3000),(3000,6000),(6000,22050)]
+print(f"{'source':18s} {'moyenne':>8s} " + "  ".join(f"{a}-{b}" for a,b in bandes))
+for t in (20.0, 40.0):
+    for nom,x,d in (("reference",ref,10.94),("nous",nous,9.03)):
+        seg=x[int((d+t)*44100):int((d+t+3)*44100)]
+        if len(seg)<1000: continue
+        X=np.abs(np.fft.rfft(seg*np.hanning(len(seg))))**2
+        f=np.fft.rfftfreq(len(seg),1/44100); tot=X.sum()
+        print(f"t={t:4.0f} {nom:12s} {seg.mean():8.0f} " + "  ".join(f"{100*X[(f>=a)&(f<b)].sum()/tot:5.1f}%" for a,b in bandes))
+    print()
+EOF
+
+======================================================================
+### 31. BASH — Preserve full resolution for both formats
+======================================================================
+python3 - <<'PY'
+p='Ishar/Vm/Musique.cs'; s=open(p).read()
+s=s.replace('public sealed record Timbre(byte[] Donnees, int Fin, int LongueurBoucle)',
+            'public sealed record Timbre(sbyte[] Donnees, int Fin, int LongueurBoucle)')
+old='''        var donnees = new byte[echantillons];
+        if (quatreBits)
+        {
+            for (var i = 0; i < octets; i++)
+            {
+                var o = memoire.ReadByte(bloc + 0x10 + i);
+                if (i * 2 < echantillons) donnees[i * 2] = (byte)(o >> 4);
+                if (i * 2 + 1 < echantillons) donnees[i * 2 + 1] = (byte)(o & 0x0F);
+            }
+        }
+        else
+        {
+            // Huit bits signés, ramenés sur la même échelle de seize niveaux
+            // pour que la lecture soit commune.
+            for (var i = 0; i < echantillons; i++)
+                donnees[i] = (byte)(((sbyte)memoire.ReadByte(bloc + 0x10 + i) >> 4) + 8);
+        }'''
+new='''        // Les deux formats sont ramenés à la MÊME échelle, celle de huit bits
+        // signés : un quartet vaut `n × 16 − 120`, ce qui centre 7 et 8 sur
+        // ∓8 et couvre −120 à +120. Réduire au contraire les timbres huit bits
+        // à seize niveaux leur ôtait leur résolution — et le timbre 7, seul de
+        // sa famille, entre au sixième motif, là où le morceau devenait rêche.
+        var donnees = new sbyte[echantillons];
+        if (quatreBits)
+        {
+            for (var i = 0; i < octets; i++)
+            {
+                var o = memoire.ReadByte(bloc + 0x10 + i);
+                if (i * 2 < echantillons)
+                    donnees[i * 2] = (sbyte)((o >> 4) * 16 - 120);
+                if (i * 2 + 1 < echantillons)
+                    donnees[i * 2 + 1] = (sbyte)((o & 0x0F) * 16 - 120);
+            }
+        }
+        else
+        {
+            for (var i = 0; i < echantillons; i++)
+                donnees[i] = (sbyte)memoire.ReadByte(bloc + 0x10 + i);
+        }'''
+assert old in s
+s=s.replace(old,new,1)
+s=s.replace('''        // Quatre bits centrés sur 7,5 : le silence oscille entre 7 et 8.
+        return (t.Donnees[index] - 7.5) / 8.0 * gain / Voies;''',
+            '''        return t.Donnees[index] / 128.0 * gain / Voies;''')
+open(p,'w').write(s)
+PY
+dotnet build Ishar -v q --nologo 2>&1 | grep -E 'error|Warning'; ISHAR_SON=A ISHAR_SEED=4660 ISHAR_AUTOKEY=401:0x0d ISHAR_WAV=/tmp/q4.wav dotnet run --project Ishar -- --boot Ishar/master/Ishar/MAIN.IO --frames 4000 > /dev/null 2>&1; python3 - <<'EOF'
+import numpy as np, wave
+def lire(p):
+    w=wave.open(p); return np.frombuffer(w.readframes(w.getnframes()),dtype='<i2').astype(float)
+ref=np.frombuffer(open('/tmp/alis-audio.raw','rb').read(),dtype='<i2').astype(float)
+bandes=[(0,200),(200,1000),(1000,3000),(3000,6000),(6000,22050)]
+print(f"{'source':18s} {'moy':>6s} " + "  ".join(f"{a}-{b}" for a,b in bandes))
+for t in (20.0,40.0,60.0):
+    for nom,x,d in (("reference",ref,10.94),("nous",lire('/tmp/q4.wav'),9.03)):
+        seg=x[int((d+t)*44100):int((d+t+3)*44100)]
+        if len(seg)<1000: continue
+        X=np.abs(np.fft.rfft(seg*np.hanning(len(seg))))**2
+        f=np.fft.rfftfreq(len(seg),1/44100); tot=X.sum()
+        print(f"t={t:4.0f} {nom:12s} {seg.mean():6.0f} " + "  ".join(f"{100*X[(f>=a)&(f<b)].sum()/tot:5.1f}%" for a,b in bandes))
+    print()
+EOF
+
+======================================================================
+### 32. BASH — Compare the three devices against the reference
+======================================================================
+for dev in A B I; do ISHAR_SON=$dev ISHAR_SEED=4660 ISHAR_AUTOKEY=401:0x0d ISHAR_WAV=/tmp/dev-$dev.wav dotnet run --project Ishar -- --boot Ishar/master/Ishar/MAIN.IO --frames 4000 > /dev/null 2>&1; done; python3 - <<'EOF'
+import numpy as np, wave
+def lire(p):
+    w=wave.open(p); return np.frombuffer(w.readframes(w.getnframes()),dtype='<i2').astype(float)
+ref=np.frombuffer(open('/tmp/alis-audio.raw','rb').read(),dtype='<i2').astype(float)
+bandes=[(0,200),(200,1000),(1000,3000),(3000,6000),(6000,22050)]
+srcs=[("reference",ref,10.94)] + [(f"nous {d}", lire(f'/tmp/dev-{d}.wav'), 9.03) for d in "ABI"]
+print(f"{'source':16s} " + "  ".join(f"{a}-{b}" for a,b in bandes))
+for t in (20.0, 40.0):
+    for nom,x,d in srcs:
+        seg=x[int((d+t)*44100):int((d+t+3)*44100)]
+        if len(seg)<1000: continue
+        X=np.abs(np.fft.rfft(seg*np.hanning(len(seg))))**2
+        f=np.fft.rfftfreq(len(seg),1/44100); tot=X.sum()
+        print(f"t={t:4.0f} {nom:11s} " + "  ".join(f"{100*X[(f>=a)&(f<b)].sum()/tot:5.1f}%" for a,b in bandes))
+    print()
+EOF
+
+======================================================================
+### 33. BASH — Document the open question and run the final regression
+======================================================================
+python3 - <<'PY'
+p='Ishar/Vm/Musique.cs'; s=open(p).read()
+s=s.replace('''        if (Environment.GetEnvironmentVariable("ISHAR_MUET") is { Length: > 0 } m
+            && m.Split(',').Contains(case_.ToString()) && timbre is not null)
+            timbre = timbre with { Donnees = new sbyte[timbre.Donnees.Length] };''',
+'''        // ISHAR_MUET=3,5,… remplace un timbre par du silence sans le retirer
+        // de la table — le retirer laisserait la voie jouer le précédent. C'est
+        // l'outil qui a isolé le timbre 3 comme source du bruit : muet, la part
+        // d'énergie au-dessus de 6 kHz tombe ; seul, il la fait à lui tout seul.
+        if (Environment.GetEnvironmentVariable("ISHAR_MUET") is { Length: > 0 } m
+            && m.Split(',').Contains(case_.ToString()) && timbre is not null)
+            timbre = timbre with { Donnees = new sbyte[timbre.Donnees.Length] };''')
+open(p,'w').write(s)
+PY
+python3 - <<'PY'
+p='Ishar/master/re/FINDINGS-SUITE.md'; s=open(p).read()
+old = '''### Ce qui reste
+
+- **L'écart de brillance** sur les derniers motifs, ci-dessus.
+- **Le timbre 7**, seul de sa famille avec le 5 (`[+6] = 0`, huit bits) : la
+  règle tirée de ce champ n'a que deux cas pour la soutenir.'''
+new = '''### Le timbre 3, et ce qu'il laisse ouvert
+
+Après correction, notre rendu reste plus brillant que celui du témoin sur les
+derniers motifs — 27 % d'énergie au-dessus de 6 kHz contre 5,6 %. `ISHAR_MUET`
+remplace un timbre par du silence sans le retirer de la table, et désigne le
+coupable sans ambiguïté : **le timbre 3**. Seul, il fait 53 % au-dessus de
+6 kHz ; muet, l'écart s'effondre.
+
+Mesuré à sa vraie longueur, ce timbre porte 2,1 % d'énergie sous 1 kHz, 57,7 %
+entre 3 et 5 kHz, et un écart-type de 94,7 sur ±120. C'est du **bruit à pleine
+amplitude**. Six lectures ont été essayées — quartets poids fort, quartets poids
+faible, octets signés, octets non signés, et les deux variantes en différences —
+aucune ne le rend mélodique ; les variantes en différences dérivent de plusieurs
+milliers, ce qui les élimine. Le timbre 5 se comporte pareil.
+
+Deux explications tiennent, et la mesure ne les départage pas :
+
+1. ce sont des **percussions**, et notre rendu leur est fidèle — le morceau les
+   emploie toujours à volume plein (64), trois à six fois par motif, ce qui
+   cadre avec une caisse claire ;
+2. il existe un **troisième format** que ce dossier n'a pas trouvé.
+
+Le témoin ne peut pas trancher : il ne lit pas les mêmes timbres (voir plus bas).
+Tant que ce point n'est pas clos, **la musique n'est pas déclarée juste** — sa
+partition l'est, son timbre non.
+
+### Ce qui reste
+
+- **Le timbre 3 et le timbre 5**, ci-dessus.
+- **Le timbre 7**, seul avec le 5 à porter `[+6] = 0` : la règle tirée de ce
+  champ n'a que deux cas pour la soutenir.'''
+assert old in s
+open(p,'w').write(s.replace(old,new,1))
+PY
+dotnet build Ishar -v q --nologo 2>&1 | grep -E 'error|Warning'
+echo "=== notes ===" && ISHAR_NOTES=/tmp/nf.txt ISHAR_WAV=/tmp/x.wav ISHAR_SEED=4660 ISHAR_AUTOKEY=401:0x0d dotnet run --project Ishar -- --boot Ishar/master/Ishar/MAIN.IO --frames 6000 > /dev/null 2>&1 && python3 -c "
+a=[l.rstrip() for l in open('/tmp/alis-notes.txt')]; b=[l.rstrip() for l in open('/tmp/nf.txt')]
+n=min(len(a),len(b)); print('  premier ecart', next((k for k in range(n) if a[k]!=b[k]), None), f'({n} evenements)')"
+echo "=== opcodes ===" && ISHAR_SEED=4660 ISHAR_AUTOKEY=401:0x0d,901:0x0d ISHAR_TRACE=/tmp/t2.txt dotnet run --project Ishar -- --boot Ishar/master/Ishar/MAIN.IO --frames 9000 > /dev/null 2>&1 && python3 Ishar/master/re/tracediff.py /tmp/alis-trace2.txt /tmp/t2.txt | tail -3
+dotnet run --project Ishar -- --verify-io Ishar/master/Ishar --reference Ishar/master/re/out/io 2>&1 | tail -1
+
+======================================================================
+### 34. BASH — Fix the entity-query family and cfopen
+======================================================================
+cd /home/jpeloille/RiderProjects/Ishar && python3 - <<'PY'
+p='Ishar/Vm/Machine.cs'; s=open(p).read()
+
+old = '''        [0x5C] = "o,o,o,dest",             // IMG:55DC'''
+new = '''        [0x5B] = "o,o,dest",               // IMG:5274
+        [0x5C] = "o,o,o,dest",             // IMG:55DC
+        [0x5D] = "o,o,d2,dest",            // IMG:5594
+        [0x5E] = "o,o,o,dest",             // IMG:556B'''
+assert old in s; s = s.replace(old, new, 1)
+
+old2 = '''        [0xCA] = "o,dest",                 // IMG:515F'''
+new2 = '''        [0x9C] = "dest",                   // IMG:51AF — ne lit rien avant
+        [0xCA] = "o,dest",                 // IMG:515F
+        [0xCB] = "o,d2,dest",              // IMG:543B
+        [0xCC] = "o,o,d2,dest",            // IMG:55B8'''
+assert old2 in s; s = s.replace(old2, new2, 1)
+
+# la doc de ShapeAudit
+old3 = '''    /// L'audit a trouvé 37 écarts sur 256. Ceux dont la sémantique est portée
+    /// explicitement plus haut n'ont pas besoin d'entrée ici ; ne restent que
+    /// ceux qui passent par le repli. Le jeton <c>dest</c> lit une destination.'''
+new3 = '''    /// L'audit a trouvé 37 écarts sur 256. Ceux dont la sémantique est portée
+    /// explicitement plus haut n'ont pas besoin d'entrée ici ; ne restent que
+    /// ceux qui passent par le repli. Le jeton <c>dest</c> lit une destination.
+    /// </para>
+    /// <para>
+    /// Une <b>famille entière</b> s'est révélée à la relecture : les opcodes
+    /// d'interrogation d'entités (<c>0x53</c>–<c>0x60</c>, <c>0x8E</c>,
+    /// <c>0x8F</c>, <c>0x9C</c>, <c>0xA5</c>, <c>0xCA</c>–<c>0xCC</c>,
+    /// <c>0xE1</c>) partagent une même queue. Leur boucle de recherche se
+    /// termine en <c>IMG:5349</c> par <c>pop si</c> puis <c>jmp 0x4BC4</c> — le
+    /// lecteur de destination. Plusieurs gabarits codaient cette queue en
+    /// <c>d1</c>, ce qui n'est juste que si la destination tient sur un octet ;
+    /// elle peut en prendre plus, et le flux glissait alors.'''
+assert old3 in s; s = s.replace(old3, new3, 1)
+
+# 0x70 : la branche 0xFF consomme un octet PUIS deux operandes
+old4 = '''            // Opcode 70 : si l'octet courant vaut 0xFF, le gestionnaire branche
+            // ailleurs et ne lit pas de chaine (IMG:06383).
+            if (op == 0x70 && Memory.ReadByte(p) == 0xFF)
+            {
+                text = "op_70 <ff>";
+                return p + 1;
+            }'''
+new4 = '''            // Opcode 70 `cfopen` : deux chemins, selon le premier octet
+            // (IMG:06383). À 0xFF le gestionnaire saute en IMG:06390, qui fait
+            // `add si,1` puis DEUX appels au décodeur (IMG:06393, IMG:06396) —
+            // ne consommer que l'octet laissait deux opérandes dans le flux, et
+            // tout ce qui suit glissait. Sinon c'est la chaîne, puis un mot.
+            if (op == 0x70 && Memory.ReadByte(p) == 0xFF)
+            {
+                p++;
+                var mode = Evaluate(ref p);
+                var voie = Evaluate(ref p);
+                text = $"op_70 ouvre ({mode}, {voie})";
+                return p;
+            }'''
+assert old4 in s; s = s.replace(old4, new4, 1)
+open(p,'w').write(s)
+print("ok")
+PY
+dotnet build Ishar -v q --nologo 2>&1 | grep -E 'error|Warning'; ISHAR_SEED=4660 ISHAR_AUTOKEY=401:0x0d,901:0x0d ISHAR_TRACE=/tmp/t2.txt dotnet run --project Ishar -- --boot Ishar/master/Ishar/MAIN.IO --frames 9000 > /dev/null 2>&1; python3 Ishar/master/re/tracediff.py /tmp/alis-trace2.txt /tmp/t2.txt | tail -3
+
+======================================================================
+### 35. BASH — Locate the expressions in the reference trace
+======================================================================
+python3 - <<'PY'
+ORG=0x2be30
+for rel in (0x7a0, 0x7c0):
+    pc = ORG + rel + 1
+    print(f"=== rel {rel:04x} -> pc {pc:06x} ===")
+    lignes=open('/tmp/alis-trace2.txt', errors='replace').read().split('\n')
+    cible=f"]{pc:06x}: 1f: ceval"
+    idx=[k for k,l in enumerate(lignes) if cible in l]
+    if not idx: print("   absent de la trace"); continue
+    for l in lignes[idx[0]:idx[0]+16]: print("  "+l[:110])
+PY
+
+======================================================================
+### 36. BASH — Find which keys the game tests
+======================================================================
+python3 - <<'PY'
+import re
+from collections import Counter
+lignes=open('/tmp/alis-trace2.txt', errors='replace').read().split('\n')
+c=Counter()
+for i,l in enumerate(lignes):
+    if 'oinkey' in l or 'ogetkey' in l:
+        # chercher la comparaison qui suit
+        for j in range(i+1, min(i+4, len(lignes))):
+            m=re.search(r'(oegal|odiff|osup|oinf)', lignes[j])
+            if m:
+                m2=re.search(r'oimmb ###\s+0x([0-9a-f]+)', lignes[j+1] if j+1<len(lignes) else '')
+                if m2:
+                    v=int(m2.group(1),16)
+                    c[(m.group(1), v)]+=1
+                break
+print("comparaisons sur la touche :")
+for (op,v),n in c.most_common():
+    ch = chr(v) if 32<=v<127 else ''
+    print(f"   {op:6s} 0x{v:02X} {ch:3s}  x{n}")
+PY
+
+======================================================================
+### 37. BASH — Locate the text-input routine
+======================================================================
+python3 - <<'PY'
+import re
+lignes=open('/tmp/alis-trace2.txt', errors='replace').read().split('\n')
+trouves=[]
+for i,l in enumerate(lignes):
+    if re.search(r'oimmb ###\s+0x08$', l.rstrip()):
+        # remonter jusqu'a la derniere ligne d'opcode
+        for j in range(i, max(0,i-14), -1):
+            m=re.match(r'([\w.]+) \[[0-9a-f]+\]([0-9a-f]+): ([0-9a-f]{2}): (\w+)', lignes[j])
+            if m: trouves.append((m.group(1), m.group(2), m.group(4))); break
+from collections import Counter
+for (s,pc,op),n in Counter(trouves).most_common(8):
+    print(f"   {s:12s} pc {pc}  {op}  x{n}")
+PY
+
+======================================================================
+### 38. BASH — See what the reference does at the divergence
+======================================================================
+python3 - <<'PY'
+import re
+lignes=open('/tmp/alis-jeu.txt', errors='replace').read().split('\n')
+motif=re.compile(r'([\w.]+) \[[0-9a-f]+\]([0-9a-f]+): ([0-9a-f]{2}): (\w+)')
+pas=[]
+for i,l in enumerate(lignes):
+    m=motif.match(l)
+    if m: pas.append((i,m.group(1),m.group(2),m.group(4)))
+# le pas 24200 de la reference
+i0=pas[24200][0]
+print("=== reference, autour du pas 24200 ===")
+for l in lignes[i0-2:i0+26]: print("  "+l[:110])
+PY
+
+======================================================================
+### 39. BASH — Compare both traces at the divergence
+======================================================================
+python3 - <<'PY'
+import re
+motif=re.compile(r'([\w.]+) \[[0-9a-f]+\]([0-9a-f]+): ([0-9a-f]{2}): (\w+)')
+lignes=open('/tmp/alis-jeu.txt', errors='replace').read().split('\n')
+pas=[]
+for i,l in enumerate(lignes):
+    m=motif.match(l)
+    if m: pas.append(i)
+print("=== reference, pas 24186..24200 (avec operandes) ===")
+for l in lignes[pas[24186]:pas[24201]]: print("  "+l[:104])
+print("\n=== nous, pas 24186..24205 ===")
+nous=[l.rstrip() for l in open('/tmp/m4.txt')]
+for l in nous[24186:24206]: print("  "+l[:104])
+PY
+
+======================================================================
+### 40. BASH — Fix the array stride offset and re-diff
+======================================================================
+cd /home/jpeloille/RiderProjects/Ishar && python3 - <<'PY'
+p='Ishar/Vm/Machine.cs'; s=open(p).read()
+old = '''        var dims = Memory.ReadByte(ctx + disp - 1);
+        var addr = disp + Dx * elementSize;
+        var stride = ctx + disp - 2;
+        for (var k = 0; k < dims; k++)
+        {
+            var idx = _indexStack.Count > 0 ? _indexStack.Pop() : (short)0;
+            addr += idx * (short)Memory.ReadWord(stride);
+            stride -= 2;
+        }
+
+        return ctx + addr;'''
+new = '''        // IMG:06C31 — le nombre de dimensions est en `off - 1`, et `di` part de
+        // `off - 2`. Mais la boucle fait `sub di,2` AVANT `mul es:[di]`
+        // (IMG:06C48) : le premier pas se lit donc en **off − 4**, le suivant en
+        // off − 6, etc. C'est exactement là que `cdim` les range (op_29 écrit
+        // `off - 4 - 2k`) ; `off - 2` ne porte que la taille d'un élément.
+        //
+        // Lire un cran trop haut prenait cette taille pour un pas : tout accès
+        // à un tableau d'au moins une dimension tombait à côté. L'introduction
+        // n'en indexe aucun, d'où un défaut resté invisible jusqu'à `param.io`.
+        var dims = Memory.ReadByte(ctx + disp - 1);
+        var addr = disp + Dx * elementSize;
+        var stride = ctx + disp - 2;
+        for (var k = 0; k < dims; k++)
+        {
+            var idx = _indexStack.Count > 0 ? _indexStack.Pop() : (short)0;
+            stride -= 2;
+            addr += idx * (short)Memory.ReadWord(stride);
+        }
+
+        return ctx + addr;'''
+assert old in s
+open(p,'w').write(s.replace(old,new,1))
+PY
+dotnet build Ishar -v q --nologo 2>&1 | grep -E 'error|Warning'; KEYS=$(python3 -c "print(','.join(f'{t}:0x31' for t in range(401,2000,300)))"); timeout 115 env ISHAR_SEED=4660 ISHAR_AUTOKEY=$KEYS ISHAR_TRACE=/tmp/m5.txt dotnet run --project Ishar -- --boot Ishar/master/Ishar/MAIN.IO --frames 2000 > /dev/null 2>&1; python3 Ishar/master/re/tracediff.py /tmp/alis-jeu.txt /tmp/m5.txt | head -12
+
+======================================================================
+### 41. BASH — Port cerasall and re-measure
+======================================================================
+python3 - <<'PY'
+p='Ishar/Vm/Machine.cs'; s=open(p).read()
+old = '''            // op_DC `ccancall` (IMG:5C2C) : efface TOUT ce que le script a
+            // posé, sans le tuer. Même corps que la fin de tâche, sans le
+            // déchaînement de l'entrée d'objet.
+            case 0xDC:
+            {
+                var n = ViderEnregistrements(Context);
+                text = $"op_DC efface tout : {n} entite(s)";
+                return p;
+            }'''
+new = '''            // op_DC `ccancall` (IMG:5C2C) et op_50 `cerasall` (IMG:3ADB) :
+            // effacent TOUT ce que le script a posé, sans le tuer. Même corps
+            // que la fin de tâche, sans le déchaînement de l'entrée d'objet.
+            // Les deux ne diffèrent que par le drapeau `ferase`, qui décide si
+            // le fond est repeint sous les sprites — mécanisme non porté.
+            case 0xDC or 0x50:
+            {
+                var n = ViderEnregistrements(Context);
+                text = $"op_{op:X2} efface tout : {n} entite(s)";
+                return p;
+            }'''
+assert old in s
+open(p,'w').write(s.replace(old,new,1))
+PY
+dotnet build Ishar -v q --nologo 2>&1 | grep -E 'error|Warning'; KEYS=$(python3 -c "print(','.join(f'{t}:0x31' for t in range(401,2000,300)))"); timeout 115 env ISHAR_SEED=4660 ISHAR_AUTOKEY=$KEYS ISHAR_TRACE=/tmp/m6.txt dotnet run --project Ishar -- --boot Ishar/master/Ishar/MAIN.IO --frames 2000 > /dev/null 2>&1; python3 Ishar/master/re/tracediff.py /tmp/alis-jeu.txt /tmp/m6.txt | head -12
+
+======================================================================
+### 42. BASH — Port cerasall and re-measure
+======================================================================
+cd /home/jpeloille/RiderProjects/Ishar && python3 - <<'PY'
+p='Ishar/Vm/Machine.cs'; s=open(p).read()
+old = '''            // op_DC `ccancall` (IMG:5C2C) : efface TOUT ce que le script a
+            // posé, sans le tuer. Même corps que la fin de tâche, sans le
+            // déchaînement de l'entrée d'objet.
+            case 0xDC:
+            {
+                var n = ViderEnregistrements(Context);
+                text = $"op_DC efface tout : {n} entite(s)";
+                return p;
+            }'''
+new = '''            // op_DC `ccancall` (IMG:5C2C) et op_50 `cerasall` (IMG:3ADB) :
+            // effacent TOUT ce que le script a posé, sans le tuer. Même corps
+            // que la fin de tâche, sans le déchaînement de l'entrée d'objet.
+            // Les deux ne diffèrent que par le drapeau `ferase`, qui décide si
+            // le fond est repeint sous les sprites — mécanisme non porté.
+            case 0xDC or 0x50:
+            {
+                var n = ViderEnregistrements(Context);
+                text = $"op_{op:X2} efface tout : {n} entite(s)";
+                return p;
+            }'''
+assert old in s
+open(p,'w').write(s.replace(old,new,1))
+PY
+dotnet build Ishar -v q --nologo 2>&1 | grep -E 'error|Warning'; KEYS=$(python3 -c "print(','.join(f'{t}:0x31' for t in range(401,2000,300)))"); timeout 115 env ISHAR_SEED=4660 ISHAR_AUTOKEY=$KEYS ISHAR_TRACE=/tmp/m6.txt dotnet run --project Ishar -- --boot Ishar/master/Ishar/MAIN.IO --frames 2000 > /dev/null 2>&1; python3 Ishar/master/re/tracediff.py /tmp/alis-jeu.txt /tmp/m6.txt | head -12
+
+======================================================================
+### 43. BASH — Compare both sides at the new divergence
+======================================================================
+python3 - <<'PY'
+import re
+motif=re.compile(r'([\w.]+) \[[0-9a-f]+\]([0-9a-f]+): ([0-9a-f]{2}): (\w+)')
+lignes=open('/tmp/alis-jeu.txt', errors='replace').read().split('\n')
+pas=[i for i,l in enumerate(lignes) if motif.match(l)]
+print("=== reference 25287..25293 ===")
+for l in lignes[pas[25287]:pas[25294]]: print("  "+l[:104])
+print("\n=== nous 25287..25296 ===")
+n=[l.rstrip() for l in open('/tmp/m6.txt')]
+for l in n[25287:25297]: print("  "+l[:104])
+PY
+
+======================================================================
+### 44. BASH — Port the constructed-name file open
+======================================================================
+python3 - <<'PY'
+p='Ishar/Vm/Machine.cs'; s=open(p).read()
+old = '''            if (op == 0x70 && Memory.ReadByte(p) == 0xFF)
+            {
+                p++;
+                var mode = Evaluate(ref p);
+                var voie = Evaluate(ref p);
+                text = $"op_70 ouvre ({mode}, {voie}) — nom construit, non porté";
+                return p;
+            }'''
+new = '''            // Opcode 70 `cfopen`, branche a 0xFF (IMG:06390) : le nom n'est pas
+            // dans le flux, il est CONSTRUIT — le premier operande laisse une
+            // chaine derriere lui, le second donne le mode. C'est par la que le
+            // jeu lit ses tables de donnees, et ne pas l'ouvrir laissait tous
+            // les `cfreadb` suivants rendre zero octet : les tableaux restaient
+            // vides, et le script prenait d'autres chemins.
+            if (op == 0x70 && Memory.ReadByte(p) == 0xFF)
+            {
+                p++;
+                Evaluate(ref p);                          // laisse le nom dans LastString
+                var nomConstruit = LastString;
+                var mode = Evaluate(ref p);
+                text = $"op_70 ouvre \\"{nomConstruit}\\" ({mode}) — "
+                       + (OuvrirFichier(nomConstruit) ? "ouvert" : "ABSENT");
+                return p;
+            }'''
+assert old in s
+s = s.replace(old, new, 1)
+
+old2 = '''            if (op == 0x70)
+            {
+                _fichier?.Dispose();
+                _fichier = null;
+                var chemin = FindGameFile(name);
+                if (chemin is not null)
+                {
+                    try
+                    {
+                        _fichier = new FileStream(chemin, FileMode.Open, FileAccess.Read);
+                    }
+                    catch (IOException)
+                    {
+                        _fichier = null;
+                    }
+                }
+
+                text = $"op_70 ouvre \\"{name}\\" — {(_fichier is null ? "ABSENT" : "ouvert")}";
+                return p;
+            }'''
+new2 = '''            if (op == 0x70)
+            {
+                text = $"op_70 ouvre \\"{name}\\" — {(OuvrirFichier(name) ? "ouvert" : "ABSENT")}";
+                return p;
+            }'''
+assert old2 in s
+s = s.replace(old2, new2, 1)
+
+old3 = '''    private FileStream? _fichier;       // le fichier ouvert par op_70 `cfopen`'''
+new3 = '''    private FileStream? _fichier;       // le fichier ouvert par op_70 `cfopen`
+
+    /// <summary>Ouvre un fichier du jeu pour <c>cfopen</c>. Rend faux s'il manque.</summary>
+    private bool OuvrirFichier(string nom)
+    {
+        _fichier?.Dispose();
+        _fichier = null;
+        if (FindGameFile(nom) is not { } chemin)
+            return false;
+
+        try
+        {
+            _fichier = new FileStream(chemin, FileMode.Open, FileAccess.Read);
+            return true;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+    }'''
+assert old3 in s
+s = s.replace(old3, new3, 1)
+open(p,'w').write(s)
+print("ok")
+PY
+dotnet build Ishar -v q --nologo 2>&1 | grep -E 'error|Warning'; KEYS=$(python3 -c "print(','.join(f'{t}:0x31' for t in range(401,2000,300)))"); timeout 115 env ISHAR_SEED=4660 ISHAR_AUTOKEY=$KEYS ISHAR_TRACE=/tmp/m7.txt dotnet run --project Ishar -- --boot Ishar/master/Ishar/MAIN.IO --frames 2000 > /dev/null 2>&1; grep -E 'cfopen|cfreadb' /tmp/m7.txt | sed 's/^[0-9a-f]* //' | sort -u | head -8; python3 Ishar/master/re/tracediff.py /tmp/alis-jeu.txt /tmp/m7.txt | head -6
+
+======================================================================
+### 45. BASH — Inspect the new divergence
+======================================================================
+python3 - <<'PY'
+import re
+motif=re.compile(r'([\w.]+) \[[0-9a-f]+\]([0-9a-f]+): ([0-9a-f]{2}): (\w+)')
+lignes=open('/tmp/alis-jeu.txt', errors='replace').read().split('\n')
+pas=[i for i,l in enumerate(lignes) if motif.match(l)]
+print("=== reference 25366..25374 ===")
+for l in lignes[pas[25366]:pas[25375]]: print("  "+l[:100])
+print("\n=== nous 25366..25376 ===")
+n=[l.rstrip() for l in open('/tmp/m7.txt')]
+for l in n[25366:25377]: print("  "+l[:100])
+PY
+
+======================================================================
+### 46. BASH — Enlarge the heap and re-measure
+======================================================================
+python3 - <<'PY'
+p='Ishar/Vm/Machine.cs'; s=open(p).read()
+old = '''        var memory = new VmMemory(layout.TotalSize, instrumented: true);'''
+new = '''        // La disposition reclame 854 272 octets (mot 2 et 3 de l'en-tete), et
+        // c'est ce que le programme d'origine s'alloue. Mais lui RECUPERE la
+        // place : `cunload` et la fin de tache compactent le tas (IMG:837D,
+        // IMG:803B) — ils deplacent ce qui est au-dessus et corrigent les
+        // contextes. Ce compactage n'est pas porte : chez nous rien ne bouge,
+        // et la place liberee n'est jamais reprise.
+        //
+        // Le jeu charge une vingtaine de ressources en reutilisant sans cesse
+        // les memes adresses ; sans compactage il epuise le tas au huitieme
+        // chargement et `cload` sort de l'image. On lui donne donc un tas plus
+        // large — les adresses restent valides, on ne fait qu'ajouter derriere.
+        // C'est un palliatif assume, pas une fidelite : le vrai correctif est
+        // le compactage.
+        var taille = Math.Max(layout.TotalSize, 8 << 20);
+        var memory = new VmMemory(taille, instrumented: true);'''
+assert old in s
+open(p,'w').write(s.replace(old,new,1))
+PY
+dotnet build Ishar -v q --nologo 2>&1 | grep -E 'error|Warning'; KEYS=$(python3 -c "print(','.join(f'{t}:0x31' for t in range(401,2000,300)))"); timeout 115 env ISHAR_SEED=4660 ISHAR_AUTOKEY=$KEYS ISHAR_TRACE=/tmp/m8.txt dotnet run --project Ishar -- --boot Ishar/master/Ishar/MAIN.IO --frames 2000 2>&1 | grep -cE 'op_45'; python3 Ishar/master/re/tracediff.py /tmp/alis-jeu.txt /tmp/m8.txt | head -8
+
+======================================================================
+### 47. BASH — Inspect the divergence at 25891
+======================================================================
+python3 - <<'PY'
+import re
+motif=re.compile(r'([\w.]+) \[[0-9a-f]+\]([0-9a-f]+): ([0-9a-f]{2}): (\w+)')
+lignes=open('/tmp/alis-jeu.txt', errors='replace').read().split('\n')
+pas=[i for i,l in enumerate(lignes) if motif.match(l)]
+print("=== reference 25886..25895 ===")
+for l in lignes[pas[25886]:pas[25896]]: print("  "+l[:100])
+print("\n=== nous 25886..25896 ===")
+n=[l.rstrip() for l in open('/tmp/m8.txt')]
+for l in n[25886:25897]: print("  "+l[:100])
+PY
+
+======================================================================
+### 48. BASH — Cap the heap at the 16-bit segment limit
+======================================================================
+python3 - <<'PY'
+p='Ishar/Vm/Machine.cs'; s=open(p).read()
+old = '''        // Le jeu charge une vingtaine de ressources en réutilisant sans cesse
+        // les mêmes adresses ; sans compactage il épuise le tas au huitième
+        // chargement, et `cload` sort de l'image — c'est exactement là que
+        // l'exécution s'arrêtait, sur `intmais.IO`. On lui donne donc un tas
+        // plus large : les adresses restent valides, on ne fait qu'ajouter
+        // derrière. Palliatif assumé — le vrai correctif est le compactage.
+        var memory = new VmMemory(Math.Max(layout.TotalSize, 8 << 20), instrumented: true);'''
+new = '''        // Le jeu charge une vingtaine de ressources en réutilisant sans cesse
+        // les mêmes adresses ; sans compactage il épuise le tas au huitième
+        // chargement, et `cload` sort de l'image — c'est là que l'exécution
+        // s'arrêtait, sur `intmais.IO`.
+        //
+        // On lui donne donc le tas le plus large POSSIBLE, et cette limite-là
+        // n'est pas un choix : une tâche retient le segment de son code sur
+        // SEIZE BITS (`bp-6`, écrit par IMG:08268), et un segment vaut seize
+        // octets. Au-delà de <b>un mégaoctet</b> l'adresse ne tient plus, le
+        // champ tronque, et la tâche repart au hasard — essayé à 8 Mo, les
+        // scripts de paysage naissaient avec un compteur de programme dans les
+        // décombres de `LOGO.IO`.
+        //
+        // C'est exactement la contrainte qui a rendu le compactage nécessaire
+        // dans l'original. Le palliatif ne fait que repousser le mur ; le vrai
+        // correctif reste IMG:837D / IMG:803B.
+        const int limiteSegment = 0x10000 * MainImage.Paragraph;   // 1 Mo
+        var memory = new VmMemory(Math.Max(layout.TotalSize, limiteSegment - MainImage.Paragraph),
+                                  instrumented: true);'''
+assert old in s
+open(p,'w').write(s.replace(old,new,1))
+PY
+dotnet build Ishar -v q --nologo 2>&1 | grep -E 'error|Warning'; KEYS=$(python3 -c "print(','.join(f'{t}:0x31' for t in range(401,2000,300)))"); timeout 115 env ISHAR_SEED=4660 ISHAR_AUTOKEY=$KEYS ISHAR_TRACE=/tmp/m9.txt dotnet run --project Ishar -- --boot Ishar/master/Ishar/MAIN.IO --frames 2000 2>&1 | grep -E 'ARRET|op_45' | tail -4; python3 Ishar/master/re/tracediff.py /tmp/alis-jeu.txt /tmp/m9.txt | head -6
+
+======================================================================
+### 49. BASH — Read the full compaction routine
+======================================================================
+python3 - <<'PY'
+import re
+s=open('/tmp/alis/src/opcodes.c').read()
+i=s.index('void shrinkprog(s32 start, s32 length, u16 id)\n{')
+j=i; prof=0
+while True:
+    if s[j]=='{': prof+=1
+    elif s[j]=='}':
+        prof-=1
+        if prof==0: break
+    j+=1
+print(s[i:j+1])
+PY
+
+======================================================================
+### 50. BASH — Locate reference trace and its generation command
+======================================================================
+ls -la /tmp/alis-jeu.txt /tmp/alis-trace.txt /tmp/mA.txt 2>/dev/null; echo "---"; python3 - <<'EOF'
+import re
+p='/home/jpeloille/.claude/projects/-home-jpeloille-RiderProjects-Ishar/b47eed80-d65c-4ac9-9dca-c148e9e5ec72.jsonl'
+for line in open(p,errors='replace'):
+    if 'alis-jeu' not in line: continue
+    for m in re.finditer(r'[^"\\]{0,300}alis-jeu[^"\\]{0,80}', line):
+        print(m.group(0)[:400]); print('---')
+EOF
+
+======================================================================
+### 51. BASH — Recover the witness key schedule
+======================================================================
+python3 - <<'EOF'
+import re
+p='/home/jpeloille/.claude/projects/-home-jpeloille-RiderProjects-Ishar/b47eed80-d65c-4ac9-9dca-c148e9e5ec72.jsonl'
+seen=set()
+for line in open(p,errors='replace'):
+    for m in re.finditer(r'ALIS_KEYFRAME=\$\(python3[^\n]{0,200}', line):
+        t=m.group(0)
+        if t not in seen: seen.add(t); print(t)
+EOF
+echo "=== instrumentation alis ==="
+grep -rn 'ALIS_KEYFRAME' /tmp/alis/src/*.c /tmp/alis/src/*.h 2>/dev/null | head
+
+======================================================================
+### 52. BASH — Document section AA
+======================================================================
+python3 - <<'PY'
+p='Ishar/master/re/FINDINGS-SUITE.md'; s=open(p).read()
+marqueur = "---\n\n## Note d'intendance"
+assert s.count(marqueur) == 1
+
+section = '''## AA. Le monde du jeu passe en entier : 2 230 374 pas, 23 scripts, zéro écart
+
+Le §Z laissait le différentiel à **24 200 pas** dans `param.io`. Il couvre
+maintenant **toute la trace du témoin** — 2 230 374 instructions, vingt-trois
+scripts, de `MAIN.IO` jusqu'à `souris.io` et les personnages. Notre exécution
+va au delà : 5 687 063 pas sur 8 000 tics, sans arrêt.
+
+### Les commandes exactes
+
+Elles sont notées ici parce que la position de la touche est une **entrée** :
+la changer déplace le premier écart sans que rien n'ait bougé dans la VM.
+
+```
+# le témoin — 400, 700, … 1900
+cd /tmp/ishar-data && ALIS_NOTES=/dev/null \\
+  ALIS_KEYFRAME=$(python3 -c "print(','.join(f'{t}:0x31' for t in range(400,2000,300)))") \\
+  ALIS_SEED=4660 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \\
+  timeout 200 /tmp/alis/b/alis -m -d /tmp/ishar-data > /tmp/alis-jeu.txt 2>&1
+
+# nous — les mêmes, décalées d'un tic (le tic 1 précède la première image)
+KEYS=$(python3 -c "print(','.join(f'{t}:0x31' for t in range(401,2000,300)))")
+ISHAR_SEED=4660 ISHAR_AUTOKEY=$KEYS ISHAR_TRACE=/tmp/nous.txt \\
+  dotnet run --project Ishar -- --boot Ishar/master/Ishar/MAIN.IO --frames 8000
+
+python3 Ishar/master/re/tracediff.py /tmp/alis-jeu.txt /tmp/nous.txt
+```
+
+Une touche de trop suffit à tout fausser : une passe avec
+`range(401,6000,300)` a produit un « écart » au pas 965 651, dans `souris.io`,
+sur un `oinkey` qui rendait `0x31` chez nous et `0` chez le témoin. Ce n'était
+pas la VM — c'était la sixième pression, que le témoin n'avait jamais reçue.
+
+### Quatre défauts, trouvés dans cet ordre
+
+**1. `clistent` ne faisait rien** (`IMG:51AF`). C'est la requête la plus simple
+de la famille : aucun critère, elle range **toute la chaîne d'objets** à partir
+du maillon suivant la racine. `encont.io` s'en sert pour balayer les
+rencontres ; sans elle, `csuccent` rendait encore le résultat du `cfindtyp`
+précédent et la boucle tournait une fois au lieu de trois.
+
+**2. Toute la famille collectait trop.** `ss:[0C96]` est un drapeau d'un octet,
+posé par le seul `callentity` (`67`, `IMG:570B`), remis à zéro à chaque tour de
+tâche (`IMG:0264F`) **et par la requête qui le consomme**. Sans lui,
+`cfindtyp` s'arrête à son premier résultat (`IMG:5146`) et `cneartyp` ne garde
+que le plus proche — sa table ne fait alors qu'une case, pré-remplie du couple
+sentinelle `FFFF`/`7FFF` (`IMG:5380`). Nous les gardions tous, toujours.
+
+Portés avec : `cpredent` (`58`, le curseur recule), `crstent` (`60`, il
+rembobine), `cmatent` (`E1`, la valeur jumelle rangée en `+0x100`).
+
+**3. Les `.FIC` sont gros-boutistes.** C'est le défaut le plus instructif du
+lot. `encont.io` calculait `table[28] − octet` et trouvait **3 829** là où le
+témoin trouvait **4**. Les octets 56–57 de `EN1.FIC` sont `00 0F` : lus en
+petit-boutiste, `0x0F00` = 3 840 ; en gros-boutiste, 15. Et 15 − 11 = 4.
+
+Le binaire le dit sans ambiguïté :
+
+```
+IMG:06427   cmp byte ptr [si-2], 2      ; la taille d'un élément de la variable
+IMG:06433   lodsw / xchg ah,al / stosw  ; retourne tout le tampon
+```
+
+`cfreadb` **retourne les mots après lecture**, et seulement si la variable de
+destination est un tableau de mots — ce que dit l'octet de taille rangé en
+`variable − 2`, le voisin de l'octet de dimensions du §Z. `cfwriteb` retourne
+avant d'écrire puis remet en place (`IMG:0645E`, `IMG:06485`) : le tampon *est*
+la variable, il faut la rendre intacte.
+
+Ces fichiers portent des dates de 1986–87. Ils viennent du 68000 ; le portage PC
+ne les a pas convertis, il les retourne à chaque lecture.
+
+**4. `oprnd` — le tirage reproductible** (`mode 70`, `IMG:6DE2`). Ce n'est pas
+`ornd` : il ne touche pas à la graine globale. La sienne est **dépilée de la
+pile d'expression** — la même que `opushacc` (`IMG:7140` empile, `IMG:7147` et
+`IMG:6DE2` dépilent) — tournée de six bits à droite avant le pas du générateur,
+et **rien n'est rangé en retour**. La même graine rend donc toujours le même
+tirage : c'est ce qui donne à une case de carte un décor stable d'un passage à
+l'autre, sans avoir à le mémoriser.
+
+### Le clavier n'a pas de défaut, et le menu des langues veut le pavé numérique
+
+Le blocage sur l'écran des langues n'en est pas un. L'ISR d'origine ne lit
+**qu'une seule** des deux tables de traduction :
+
+```
+IMG:01090   mov al, byte ptr cs:[bx + 0x4be]   ; enfoncement
+IMG:010A6   mov al, byte ptr cs:[bx + 0x4be]   ; relâchement
+```
+
+`cs:[0x43E]`, la table avec majuscule, est bien remplie au démarrage
+(`IMG:01034`) et **jamais lue** : les deux seuls octets `3E 04` du code sont
+celui-là et une donnée. La recherche est exhaustive, pas indicative.
+
+Or la rangée des chiffres reste **française dans les trois dispositions** — le
+correctif de disposition ne recopie que `0x29` octets à partir de l'index
+`0x0E`, c'est-à-dire les lettres. La touche « 1 » donne donc `&`, quel que soit
+le réglage de `START.STP`.
+
+Un menu qui compare à `'1'` (`cswitch2`, table à quatre entrées partant de
+`0x31`) attend le **pavé numérique** : code d'analyse `0x4F`, index `0x4E`,
+caractère `0x31`. C'est d'ailleurs ce que le banc d'essai enfonce depuis le
+début — `CodeAnalysePour(0x31)` ne trouve que cette touche-là.
+
+`dotnet run --project Ishar -- --clavier <répertoire>` le montre en trois
+lignes, et `ISHAR_CLAVIER=1` journalise chaque touche du jeu en direct.
+
+### État de la couverture
+
+| | où on en est |
+|---|---|
+| effet | **121 portés**, 127 au repli, 8 non-opérations |
+| gabarit | 256/256 lus, **78 vérifiés par exécution** |
+| différentiel | 2 230 374 pas, 23 scripts, **0 écart** — le témoin est épuisé |
+
+Huit opcodes s'exécutent encore sans effet : `cset`, `cforme`, `clinking`,
+`cmouson`, `cdefmouse`, `credoff`, `cordspr`, `clinepalet`.
+
+---
+
+'''
+s = s.replace(marqueur, section + marqueur)
+open(p,'w').write(s)
+print('ok')
+PY
+
+======================================================================
+### 53. BASH — Stream tracediff and re-verify the known-good pair
+======================================================================
+python3 - <<'PY'
+p='Ishar/master/re/tracediff.py'; s=open(p).read()
+debut = s.index('def reference(chemin):')
+tete = s[:debut]
+corps = '''def reference(chemin):
+    """(script, decalage, opcode, nom) pour chaque pas du listing d'alis.
+
+    Le format est `NOM [offset-fichier]pc: hh: nom ###`, ou `pc` est deja
+    avance de l'octet d'opcode — d'ou le -1.
+
+    Generateur : les traces se comptent maintenant en gigaoctets (le temoin en
+    produit 770 Mo pour 6,7 millions de pas), et tout charger en memoire n'est
+    plus tenable.
+    """
+    motif = re.compile(r'([\\w.]+) \\[[0-9a-f]+\\]([0-9a-f]+): ([0-9a-f]{2}): (\\w+)')
+    for ligne in open(chemin, errors='replace'):
+        m = motif.match(ligne)
+        if m:
+            yield (m.group(1).lower(), int(m.group(2), 16) - 1,
+                   int(m.group(3), 16), m.group(4))
+
+
+def notre(chemin):
+    """(decalage, opcode, nom, texte) pour chaque pas de notre trace."""
+    for ligne in open(chemin):
+        champs = ligne.split(None, 3)
+        yield (int(champs[0], 16), int(champs[1], 16), champs[2],
+               champs[3].rstrip() if len(champs) > 3 else '')
+
+
+class Gabarits:
+    """Controle des gabarits, au fil de l'eau.
+
+    Quand deux pas de suite sont dans le meme script, `pc[k+1] - pc[k]` est la
+    LONGUEUR de l'instruction k — donc son gabarit de consommation. Comparer
+    ces distances verifie d'un coup, et gratuitement, que chaque opcode franchi
+    lit le bon nombre d'operandes et d'octets directs. C'est le controle que
+    `gen_shapes.py` ne sait pas faire : il rate les sauts de queue vers
+    IMG:291B et 37 gabarits sur 256 ont du etre repris a la main.
+    """
+
+    def __init__(self):
+        self.vus, self.faux, self.compares = {}, {}, 0
+        self._precedent = None
+
+    def pas(self, k, r, o):
+        avant = self._precedent
+        self._precedent = (k, r, o)
+        if avant is None:
+            return
+
+        kp, rp, op_ = avant
+        if kp != k - 1 or rp[0] != r[0]:
+            return                                     # changement de script
+
+        dref, dnous = r[1] - rp[1], o[0] - op_[0]
+        if dref <= 0 or dref > 64:
+            return                                     # un saut, pas une longueur
+
+        self.compares += 1
+        self.vus[rp[2]] = self.vus.get(rp[2], 0) + 1
+        if dref != dnous:
+            self.faux.setdefault(rp[2], []).append((kp, dref, dnous))
+
+    def rapport(self):
+        lignes = [f"gabarits : {self.compares} longueur(s) comparee(s) sur "
+                  f"{len(self.vus)} opcode(s) distinct(s)"]
+        if not self.faux:
+            lignes.append("           tous conformes.")
+        else:
+            for op, cas in sorted(self.faux.items()):
+                k, dref, dnous = cas[0]
+                lignes.append(f"           op {op:02X} : {len(cas)} ecart(s), "
+                              f"d'abord au pas {k} — reference {dref} o, nous {dnous} o")
+        return "\\n".join(lignes)
+
+
+def _reste(flux):
+    """Compte ce qui reste d'un flux sans le retenir."""
+    n = 0
+    for _ in flux:
+        n += 1
+    return n
+
+
+def comparer(chemin_ref, chemin_notre, contexte=8):
+    fref, fnous = reference(chemin_ref), notre(chemin_notre)
+    fenetre = collections.deque(maxlen=contexte)
+    gabarits = Gabarits()
+    scripts = set()
+    ecart = None
+    k = -1
+
+    for k, (r, o) in enumerate(zip(fref, fnous)):
+        scripts.add(r[0])
+        if r[2] != o[1]:
+            ecart = k
+            break
+        gabarits.pas(k, r, o)
+        fenetre.append((k, r, o))
+    else:
+        k += 1                                         # les deux flux epuises
+
+    n = k if ecart is not None else k
+    total_ref = n + (1 if ecart is not None else 0) + _reste(fref)
+    total_nous = n + (1 if ecart is not None else 0) + _reste(fnous)
+
+    print(f"reference : {total_ref} pas, {len(scripts)} script(s)")
+    print(f"nous      : {total_nous} pas")
+
+    if ecart is None:
+        print(f"\\nAUCUN ECART d'opcode sur les {n} pas comparables.")
+        print(gabarits.rapport())
+        return 0
+
+    print(f"\\nPREMIER ECART au pas {ecart} :\\n")
+    suite = []
+    for j, (r, o) in enumerate(zip(reference(chemin_ref), notre(chemin_notre))):
+        if j < ecart:
+            continue
+        suite.append((j, r, o))
+        if len(suite) > contexte + 1:
+            break
+
+    for j, r, o in list(fenetre) + suite:
+        marque = '<<<' if j == ecart else '   '
+        print(f"  {j:6d} {marque} ref {r[0]:<11}{r[1]:06x} {r[2]:02x} {r[3]:<12}"
+              f" | nous {o[0]:06x} {o[1]:02x} {o[2]:<12} {o[3][:44]}")
+    return 1
+
+
+if __name__ == '__main__':
+    args = sys.argv[1:]
+    if len(args) != 2:
+        print(__doc__)
+        sys.exit(2)
+    sys.exit(comparer(args[0], args[1]))
+'''
+tete = tete.replace('import re\nimport sys\n', 'import collections\nimport re\nimport sys\n')
+open(p,'w').write(tete + corps)
+print('ok')
+PY
+timeout 900 python3 Ishar/master/re/tracediff.py /tmp/alis-jeu.txt /tmp/mG.txt | head -8
+
+======================================================================
+### 54. BASH — Update the figures and locate the screenshot harness
+======================================================================
+python3 - <<'PY'
+p='Ishar/master/re/FINDINGS-SUITE.md'; s=open(p).read()
+s = s.replace("""## AA. Le monde du jeu passe en entier : 2 230 374 pas, 23 scripts, zéro écart
+
+Le §Z laissait le différentiel à **24 200 pas** dans `param.io`. Il couvre
+maintenant **toute la trace du témoin** — 2 230 374 instructions, vingt-trois
+scripts, de `MAIN.IO` jusqu'à `souris.io` et les personnages. Notre exécution
+va au delà : 5 687 063 pas sur 8 000 tics, sans arrêt.""",
+"""## AA. Le monde du jeu passe en entier : 9 114 588 pas, 23 scripts, zéro écart
+
+Le §Z laissait le différentiel à **24 200 pas** dans `param.io`. Il couvre
+maintenant **toute la trace du témoin** — vingt-trois scripts, de `MAIN.IO`
+jusqu'à `souris.io` et les personnages. Deux passes du témoin, l'une de 200
+secondes (2 230 374 pas), l'autre de 900 (**9 114 588 pas**) : aucun écart ni
+sur l'une ni sur l'autre. Notre exécution va bien au delà — 15 456 529 pas sur
+20 000 tics, sans arrêt.""")
+s = s.replace("""| différentiel | 2 230 374 pas, 23 scripts, **0 écart** — le témoin est épuisé |""",
+              """| différentiel | 9 114 588 pas, 23 scripts, **0 écart** — le témoin est épuisé |""")
+s = s.replace("""```
+# le témoin — 400, 700, … 1900
+cd /tmp/ishar-data && ALIS_NOTES=/dev/null \\\\
+  ALIS_KEYFRAME=$(python3 -c "print(','.join(f'{t}:0x31' for t in range(400,2000,300)))") \\\\
+  ALIS_SEED=4660 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \\\\
+  timeout 200 /tmp/alis/b/alis -m -d /tmp/ishar-data > /tmp/alis-jeu.txt 2>&1""",
+"""```
+# le témoin — 400, 700, … 1900. La durée du `timeout` fixe la longueur de la
+# référence, et elle seule : les deux passes coïncident opcode pour opcode.
+cd /tmp/ishar-data && ALIS_NOTES=/dev/null \\\\
+  ALIS_KEYFRAME=$(python3 -c "print(','.join(f'{t}:0x31' for t in range(400,2000,300)))") \\\\
+  ALIS_SEED=4660 SDL_VIDEODRIVER=dummy SDL_AUDIODRIVER=dummy \\\\
+  timeout 900 /tmp/alis/b/alis -m -d /tmp/ishar-data > /tmp/alis-jeu.txt 2>&1""")
+s = s.replace("""  dotnet run --project Ishar -- --boot Ishar/master/Ishar/MAIN.IO --frames 8000""",
+              """  dotnet run --project Ishar -- --boot Ishar/master/Ishar/MAIN.IO --frames 20000""")
+open(p,'w').write(s)
+print('ok')
+PY
+grep -n 'ISHAR_SHOTS\|ALIS_SHOTS' Ishar/*.cs Ishar/Vm/*.cs | head
+
+======================================================================
+### 55. BASH — Which witness sources were instrumented
+======================================================================
+python3 - <<'EOF'
+import json, re, collections
+p='/home/jpeloille/.claude/projects/-home-jpeloille-RiderProjects-Ishar/b47eed80-d65c-4ac9-9dca-c148e9e5ec72.jsonl'
+fichiers=collections.Counter()
+for line in open(p, errors='replace'):
+    for m in re.finditer(r'/tmp/alis/src/[\w/.]+', line):
+        fichiers[m.group(0)]+=1
+for f,n in fichiers.most_common(20):
+    print(f"{n:5d}  {f}")
+EOF
+
+======================================================================
+### 56. BASH — Find the witness instrumentation edits
+======================================================================
+python3 - <<'EOF'
+import json, re
+p='/home/jpeloille/.claude/projects/-home-jpeloille-RiderProjects-Ishar/b47eed80-d65c-4ac9-9dca-c148e9e5ec72.jsonl'
+# les editions du temoin passent par des heredocs python ou des Edit ; on cherche
+# les commandes Bash qui ecrivent dans /tmp/alis/src
+n=0
+for line in open(p, errors='replace'):
+    try: o=json.loads(line)
+    except Exception: continue
+    msg=o.get('message') or {}
+    for c in (msg.get('content') or []):
+        if not isinstance(c,dict) or c.get('name')!='Bash': continue
+        cmd=(c.get('input') or {}).get('command','')
+        if '/tmp/alis/src' in cmd and any(k in cmd for k in ("open(", "write", "sed -i", "cat >", "patch")):
+            n+=1
+            print(f"===== commande {n} ({len(cmd)} o) =====")
+            print(cmd[:200].replace('\n','\\n'))
+print("total", n)
+EOF
+
+======================================================================
+### 57. BASH — Recover the witness instrumentation from the transcript
+======================================================================
+mkdir -p /home/jpeloille/RiderProjects/Ishar/Ishar/master/re/temoin && python3 - <<'EOF'
+import json, re, os
+p='/home/jpeloille/.claude/projects/-home-jpeloille-RiderProjects-Ishar/b47eed80-d65c-4ac9-9dca-c148e9e5ec72.jsonl'
+out=[]
+for line in open(p, errors='replace'):
+    try: o=json.loads(line)
+    except Exception: continue
+    msg=o.get('message') or {}
+    for c in (msg.get('content') or []):
+        if not isinstance(c,dict): continue
+        nom=c.get('name'); inp=c.get('input') or {}
+        if nom=='Bash':
+            cmd=inp.get('command','')
+            if ('/tmp/alis' in cmd or "cd /tmp/alis" in cmd) and (\
+               "open(p" in cmd or "open('src" in cmd or "s=open(" in cmd or 'sed -i' in cmd):
+                out.append(('BASH', inp.get('description',''), cmd))
+        elif nom in ('Edit','Write'):
+            f=inp.get('file_path','')
+            if '/tmp/alis' in f:
+                out.append((nom, f, json.dumps(inp, ensure_ascii=False)))
+print(f"{len(out)} operation(s) d'instrumentation retrouvee(s)")
+with open('/home/jpeloille/RiderProjects/Ishar/Ishar/master/re/temoin/instrumentation-brute.txt','w') as f:
+    for k,(t,d,c) in enumerate(out,1):
+        f.write(f"\n{'='*70}\n### {k}. {t} — {d}\n{'='*70}\n{c}\n")
+print("ecrit dans re/temoin/instrumentation-brute.txt")
+EOF
+wc -l /home/jpeloille/RiderProjects/Ishar/Ishar/master/re/temoin/instrumentation-brute.txt
