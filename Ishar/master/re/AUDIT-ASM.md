@@ -217,11 +217,29 @@ lui, et il repart à une adresse arbitraire — en pratique interceptée par le
 garde `Memory.IsWritten(pc)` de `Run`, qui arrête la trace au lieu de corrompre
 en silence.
 
-**Ces deux écarts sont lus, pas mesurés.** Le différentiel contre le témoin ne
-peut pas les voir si le témoin restaure lui aussi — il est écrit d'après le
-68000 et n'a aucune raison de porter un global du portage PC. C'est le cas
-d'école de ce que le listing tranche et que 7 641 011 pas de différentiel
-laissent passer.
+**Ces deux écarts sont réels et dormants sur le chemin mesuré.** Le
+différentiel contre le témoin ne peut pas les voir si le témoin restaure lui
+aussi — il est écrit d'après le 68000 et n'a aucune raison de porter un global
+du portage PC. C'est le cas d'école de ce que le listing tranche et que
+7 641 011 pas de différentiel laissent passer.
+
+Mesure faite après correction, banc `--boot` de l'introduction, 2 500 tics,
+`ISHAR_SEED=4660` et les touches automatiques du `PLAN.md` :
+
+| | avant | après |
+|---|---|---|
+| tics exécutés | 2 500 / 2 500 | 2 500 / 2 500 |
+| instructions franchies | **1 209 453** | **1 209 453** |
+| budgets de pas épuisés | 0 | 0 |
+| `op_11` terminant un corps de gestionnaire | — | **0** |
+
+**Au pas près.** Sur 39 Mo de trace, `op_11` n'est jamais franchi hors du fil
+principal, et les 27 franchissements de `30`–`33` ne changent rien au compte.
+L'introduction ne prend donc **aucun** des deux chemins fautifs : le correctif
+n'est pas une régression, et ce banc-là ne le valide pas non plus. La portée
+des deux écarts est le **jeu** — la famille du contact, la souris, les
+superviseurs de scène — pas la séquence d'ouverture. C'est cohérent avec le
+fait que le portage joue son introduction sans rien montrer de ces fautes.
 
 ## 4. Un doute levé — `RecordSize` — **confirmé**
 

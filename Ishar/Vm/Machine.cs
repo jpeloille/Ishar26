@@ -1597,6 +1597,15 @@ public sealed class Machine
                 steps++;
                 break;
             }
+            catch (FinDeCorps e)
+            {
+                // IMG:0281B — meme sortie que op_42, mais ce n'est pas un tic
+                // cede : `again` ne doit pas s'en emouvoir.
+                _trace.Instruction(pc, op, "fin du corps du gestionnaire");
+                Pc = e.Position;
+                steps++;
+                break;
+            }
             catch (InvalidDataException e)
             {
                 _trace.Stop(pc, $"opcode {op:X2} : {e.Message}");
@@ -1931,6 +1940,38 @@ public sealed class Machine
         get => (short)Memory.ReadWord(Context + FieldStackPointer);
         set => Memory.WriteWord(Context + FieldStackPointer, (ushort)value);
     }
+
+    /// <summary>
+    /// <c>ss:[0C56]</c> — le pointeur de pile qu'un gestionnaire de tic rendra
+    /// à sa tâche.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// Ce n'est <b>pas</b> <see cref="StackPointer"/>. L'original tient deux
+    /// variables : <c>es:[bp-0x0A]</c> est la pile du corps en cours — celle
+    /// que les opcodes d'appel <c>05</c>–<c>07</c> et <c>11</c> manipulent —
+    /// et <c>ss:[0C56]</c> est celle que le gestionnaire rendra. Les opcodes
+    /// <c>30</c>–<c>33</c> travaillent sur la seconde, et <b>seulement</b>
+    /// hors du fil principal. <c>IMG:02814</c> les <b>compare</b>, ce qui
+    /// suffit à prouver qu'elles sont distinctes.
+    /// </para>
+    /// <para>
+    /// Un <c>cstart</c> exécuté depuis un gestionnaire réserve donc une case
+    /// qui <b>survit au gestionnaire</b> : <c>IMG:02683</c> recopie
+    /// <c>ss:[0C56]</c> — la valeur COURANTE, pas une sauvegarde — dans
+    /// <c>es:[bp-0x0A]</c>. Le portage restaurait la valeur d'entrée et rendait
+    /// la case ; le premier <c>cjsr</c> du fil principal écrivait alors
+    /// par-dessus l'adresse de retour que <c>es:[bp-0x0C]</c> désigne encore.
+    /// </para>
+    /// <para>
+    /// <b>Un seul champ, et aucune sauvegarde autour de la réentrance.</b>
+    /// <c>IMG:0837D</c>, le cinquième appelant de la boucle, empile
+    /// <c>ax</c>–<c>bp</c> mais pas <c>ss:[0C56]</c> : le global est réellement
+    /// partagé au travers d'une réentrance, et le reproduire demande de ne rien
+    /// sauver. Voir <c>master/re/AUDIT-ASM.md</c> §3.3 et §5.1.
+    /// </para>
+    /// </remarks>
+    private short _pileGestionnaire;
 
     /// <summary>Empile le compteur de programme — préambule des opcodes d'appel <c>05</c>–<c>07</c>.</summary>
     /// <summary>
@@ -2648,6 +2689,16 @@ public sealed class Machine
             // -- retour (IMG:2808) : depile si --------------------------------
             case 0x11:
             {
+                // IMG:02814 — dans un gestionnaire, un `ret` sur pile vide
+                // n'est pas un retour : c'est la FIN du corps. L'original
+                // compare `es:[bp-0x0A]` a `ss:[0C56]` et saute en IMG:2D94
+                // quand rien n'a ete empile depuis l'entree.
+                if (!InMainThread && StackPointer >= _pileGestionnaire)
+                {
+                    text = "op_11 fin du corps du gestionnaire";
+                    throw new FinDeCorps(p);
+                }
+
                 var next = PopPc();
                 text = $"retour {next:X5}";
                 return next;
@@ -2695,12 +2746,20 @@ public sealed class Machine
 
                 // IMG:2752 — depuis un gestionnaire : le fil principal reprendra
                 // a la cible, et la tache est reveillee (bp-4 et bp-1 a 1).
+                //
+                // La case se prend sur `ss:[0C56]` et JAMAIS sur `es:[bp-0x0A]`
+                // (IMG:02759..02765) : c'est ce qui la fait survivre au
+                // gestionnaire. Voir _pileGestionnaire.
                 if (caseRetour == 0)
                 {
-                    var sp = (short)(StackPointer - 2);
-                    StackPointer = sp;
+                    var sp = (short)(_pileGestionnaire - 2);   // IMG:02759
+                    _pileGestionnaire = sp;                    // IMG:02765
                     Memory.WriteWord(Context - 0x0C, (ushort)sp);
                     Memory.WriteWord(Context + sp, Memory.ReadWord(Context - 8));
+                }
+                else
+                {
+                    _pileGestionnaire = caseRetour;            // IMG:0277A
                 }
 
                 Memory.WriteWord(Context - 8, (ushort)(p + saut - TaskBase));
@@ -2724,14 +2783,15 @@ public sealed class Machine
 
                 Memory.WriteWord(Context - 0x0C, 0);
                 var retour = Memory.ReadWord(Context + caseRetour);
-                StackPointer = (short)(caseRetour + 2);
 
                 if (InMainThread)
                 {
+                    StackPointer = (short)(caseRetour + 2);    // IMG:027FD
                     text = $"op_33 retour {TaskBase + retour:X5}";
                     return TaskBase + retour;
                 }
 
+                _pileGestionnaire = (short)(caseRetour + 2);   // IMG:027E0
                 Memory.WriteWord(Context - 8, (ushort)retour);
                 text = "op_33 rend la main au fil principal";
                 return p;
@@ -5536,6 +5596,22 @@ public sealed class Machine
     /// <summary>Levée par l'opcode <c>3F</c> : la tâche s'endort (reprise sur réveil).</summary>
     public sealed class TaskYield : Exception;
 
+    /// <summary>
+    /// Levée par <c>op_11</c> hors du fil principal (<c>IMG:0281B</c>) : le
+    /// corps du gestionnaire est fini.
+    /// </summary>
+    /// <remarks>
+    /// C'est le même <c>add sp, 2 / ret</c> que <c>op_42</c> dans l'original,
+    /// mais surtout pas <see cref="TickYield"/> ici : <c>_tickYield</c> remonte
+    /// en <c>again</c>, et la boucle <c>--boot</c> s'arrête quand aucune tâche
+    /// n'a cédé le tic. Un gestionnaire qui se termine normalement à chaque tic
+    /// rendrait <c>again</c> toujours vrai et masquerait tous les arrêts.
+    /// </remarks>
+    public sealed class FinDeCorps(int position) : Exception
+    {
+        public int Position { get; } = position;
+    }
+
     /// <summary>Levée par l'opcode <c>42</c> : la tâche cède le tic (reprise au même endroit).</summary>
     /// <summary>
     /// Levée par <c>op_42</c> (et par <c>op_3F</c> dans un fil principal) :
@@ -6064,9 +6140,15 @@ public sealed class Machine
     /// <summary>
     /// Un gestionnaire de tic : le mot en <paramref name="champ"/> du bloc de
     /// script donne un déplacement relatif à lui-même. Son point d'arrêt n'est
-    /// pas conservé — il repart de son début à chaque tic — et son pointeur de
-    /// pile est rendu tel qu'il était (<c>IMG:2675</c>/<c>2683</c>).
+    /// pas conservé — il repart de son début à chaque tic.
     /// </summary>
+    /// <remarks>
+    /// Son pointeur de pile n'est <b>pas</b> « rendu tel qu'il était » :
+    /// <c>IMG:02675</c>/<c>02683</c> le font <b>transiter</b> par
+    /// <c>ss:[0C56]</c>, que les opcodes <c>30</c>–<c>33</c> modifient pendant
+    /// le corps. La sortie recopie la valeur COURANTE du global, pas une
+    /// sauvegarde — voir <see cref="_pileGestionnaire"/>.
+    /// </remarks>
     private int RunHandler(int ctx, int champ, int maxSteps, ref bool again)
     {
         var bloc = Memory.ReadFarPointer(ctx + FieldScriptBlock);
@@ -6078,9 +6160,9 @@ public sealed class Machine
         Pc = bloc + champ + rel;
         InMainThread = false;                                   // IMG:2655 / 26C1
 
-        var pile = Memory.ReadWord(ctx + FieldStackPointer);    // ss:[0C56]
+        _pileGestionnaire = StackPointer;                       // IMG:02679 / 026CE
         var steps = Run(maxSteps);
-        Memory.WriteWord(ctx + FieldStackPointer, pile);
+        StackPointer = _pileGestionnaire;                       // IMG:02683 / 026D9
 
         again |= _tickYield;
         return steps;
