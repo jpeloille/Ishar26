@@ -1340,9 +1340,14 @@ public sealed class Machine
 
         var bases = _resources.Select(r => r.Address).ToHashSet();
         var pendus = new List<string>();
+        var combien = 0;
 
+        // Le compte est tenu à part de l'échantillon : une liste bornée qui
+        // sert AUSSI de compteur sature, et un compteur qui sature dans une
+        // ligne de rapport ment plus tard.
         void Noter(string quoi, int cible)
         {
+            combien++;
             if (pendus.Count < 8)
                 pendus.Add($"{quoi} -> {cible:X5}");
         }
@@ -1351,7 +1356,12 @@ public sealed class Machine
         for (var r = _recordFreeHead; r != 0 && DansLeReservoir(r) && libres.Add(r);)
             r = Memory.ReadWord(r + 4);
 
-        for (var r = _recordsDebut + 2; r + RecordSize <= _recordsFin; r += RecordSize)
+        // `Boot` réserve les TROIS premiers enregistrements — la liste libre
+        // commence à `z + 2 + 3 * RecordSize` et le troisième porte l'état
+        // `0xFE`. Ils ne sont ni libres ni vivants ; les balayer les ferait
+        // passer pour perdus. `AuditReservoir` les écarte de même.
+        for (var r = _recordsDebut + 2 + 3 * RecordSize;
+             r + RecordSize <= _recordsFin; r += RecordSize)
         {
             if (libres.Contains(r))
                 continue;
@@ -1381,18 +1391,18 @@ public sealed class Machine
                 break;
         }
 
-        if (pendus.Count == 0)
+        if (combien == 0)
             return;
 
-        _pointeursPendus += pendus.Count;
+        _pointeursPendus += combien;
         if (_compactageSignale++ == 0)
             System.Console.Error.WriteLine(
                 $"POINTEUR PENDU tic {Tick} : apres un compactage de {longueur} o, "
                 + $"chargement en {_loadPtr:X5}, ressources "
                 + string.Join("/", _resources.Select(r => $"{r.Address:X5}")) + " — "
-                + string.Join(", ", pendus));
+                + $"{combien} perime(s), dont " + string.Join(", ", pendus));
 
-        _trace.Note($"compactage : {pendus.Count} pointeur(s) perime(s)");
+        _trace.Note($"compactage : {combien} pointeur(s) perime(s)");
     }
 
     /// <summary>

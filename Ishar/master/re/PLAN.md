@@ -365,19 +365,41 @@ mille tics. Trois pannes en sont sorties d'un coup, et la première n'avait rien
       Le listing confirme aussi que c'est bien lui — `rep movsw` en `083DC`,
       `sub ss:[0BD8], dx` en `083DE`, et la taille recalculée
       `[0x12] + [0x16] + 0x34`, le même `0x34` que `CreateObjectFrom`.
-- [ ] **Les deux nouvelles passes ne sont pas encore ÉPROUVÉES.** L'intro les
-      franchit sans leur donner de travail, et le relevé le dit :
-      **5 décharges, 390 608 o repris dont 494 016 déplacés, 0 tâche emportée,
-      0 lutin recorrigé sur 0 vu, 0 recalage du PC, 0 pointeur pendu**.
-      `ISHAR_COMPACT=1` donne la raison, tic par tic : à chacune des cinq, la
-      **seule tâche vivante est la racine** (`0:0@0A880`, sous la zone
-      déplacée) et les **deux chaînes d'affichage sont vides**. Il n'y avait
-      personne à corriger. Un contrôle indépendant tourne après chaque
-      compactage — il balaie tout le réservoir, la liste libre exceptée, et
-      toutes les tâches, sans emprunter les chaînes que les passes suivent — et
-      il imprime `POINTEUR PENDU`. Pour trancher il faut une partie menée assez
-      loin pour qu'une ressource se décharge **sous** une tâche vivante ; c'est
-      la même partie que réclament le §2 et le §0.
+- [ ] **Les deux nouvelles passes ne sont pas encore ÉPROUVÉES.** Personne ne
+      leur a encore donné de travail, et le rapport le dit maintenant à voix
+      haute. Sur l'introduction seule (`ISHAR_AUTOKEY=200,1400,2600`,
+      6 000 tics) : **5 décharges, 390 608 o repris dont 494 016 déplacés,
+      0 tâche emportée, 0 lutin recorrigé sur 0 vu, 0 recalage du PC,
+      0 pointeur pendu**. `ISHAR_COMPACT=1` donne la raison, tic par tic : à
+      chacune des cinq, la **seule tâche vivante est la racine**
+      (`0:0@0A880`, sous la zone déplacée) et les **deux chaînes d'affichage
+      sont vides**.
+
+      Sur le banc du plan (`ISHAR_SEED=4660` + `$KEYS`), la passe 5 a de quoi
+      marcher : **9 décharges, 520 960 o repris, 0 lutin recorrigé sur 241
+      VUS**. Elle parcourt donc de vrais enregistrements et n'en corrige aucun,
+      ce qui est juste — leurs formes sont sous la zone déplacée. Reste à
+      obtenir une décharge **sous** une tâche vivante, seule situation qui
+      exerce la passe 4 et le recalage du PC. C'est la même partie que
+      réclament le §2 et le §0.
+
+      Un contrôle indépendant tourne après chaque compactage : il balaie tout
+      le réservoir (liste libre et trois enregistrements réservés exceptés) et
+      toutes les tâches, sans emprunter les chaînes que les passes suivent, et
+      imprime `POINTEUR PENDU`. Le critère des tâches est exact — `bp-0x14`
+      n'est écrit qu'à la naissance de l'objet, avec l'adresse de chargement de
+      sa ressource, donc il doit à tout instant valoir l'une des adresses de
+      `_resources`. Le chemin de report est éprouvé en inversant les deux
+      prédicats : 5 relevés par compactage, 25 sur la partie, échantillon de
+      huit et compte tenu à part.
+- [ ] **`--frames N` n'est pas reproductible dans la fenêtre.** Trois passes
+      identiques, graine et touches comprises, ont donné 9 décharges puis 7
+      puis 7 — la première étant celle qui suivait une reconstruction. La
+      fenêtre est cadencée en TEMPS RÉEL : le nombre de tics réellement
+      exécutés dépend de la charge de la machine, comme la trace du témoin
+      (§« Comment se servir de ce fichier »). Les chiffres du compactage, eux,
+      sont restés fixes. À citer avec la passe qui les a produits, et à ne pas
+      prendre pour un différentiel.
 - [x] **Les verrous en attendant** : aucun maillon hors du réservoir n'entre
       dans une chaîne ni dans la liste libre, et chaque refus se compte. Un
       réservoir perdu devient une anomalie mesurée au lieu d'une partie ruinée.
