@@ -375,13 +375,18 @@ mille tics. Trois pannes en sont sorties d'un coup, et la première n'avait rien
       (`0:0@0A880`, sous la zone déplacée) et les **deux chaînes d'affichage
       sont vides**.
 
-      Sur le banc du plan (`ISHAR_SEED=4660` + `$KEYS`), la passe 5 a de quoi
-      marcher : **9 décharges, 520 960 o repris, 0 lutin recorrigé sur 241
-      VUS**. Elle parcourt donc de vrais enregistrements et n'en corrige aucun,
-      ce qui est juste — leurs formes sont sous la zone déplacée. Reste à
-      obtenir une décharge **sous** une tâche vivante, seule situation qui
-      exerce la passe 4 et le recalage du PC. C'est la même partie que
-      réclament le §2 et le §0.
+      **Un seul relevé sur onze** a montré la passe 5 au travail :
+      **9 décharges, 520 960 o repris, 0 lutin recorrigé sur 241 VUS** — elle
+      parcourt de vrais enregistrements et n'en corrige aucun, ce qui est juste,
+      leurs formes étant sous la zone déplacée. Les dix autres passes — dont
+      sept de 12 000 tics avec la souris (`ISHAR_CLIC=160,60:2100,20`) et des
+      touches jusqu'au tic 3 700 — donnent toutes **7 décharges, 472 272 o
+      repris dont 494 016 déplacés, 0 sur 0 lutin, 514 pris, crête 187**,
+      identiques au chiffre près. Ce n'est donc ni la durée ni la souris qui
+      manquent : c'est le **lieu**. Il faut une décharge **sous** une tâche
+      vivante, seule situation qui exerce la passe 4 et le recalage du PC, et
+      c'est la même partie que réclament le §2 et le §0. Citer « 241 » comme le
+      résultat du banc serait citer l'exception ; voir la ligne suivante.
 
       Un contrôle indépendant tourne après chaque compactage : il balaie tout
       le réservoir (liste libre et trois enregistrements réservés exceptés) et
@@ -392,14 +397,33 @@ mille tics. Trois pannes en sont sorties d'un coup, et la première n'avait rien
       `_resources`. Le chemin de report est éprouvé en inversant les deux
       prédicats : 5 relevés par compactage, 25 sur la partie, échantillon de
       huit et compte tenu à part.
-- [ ] **`--frames N` n'est pas reproductible dans la fenêtre.** Trois passes
-      identiques, graine et touches comprises, ont donné 9 décharges puis 7
-      puis 7 — la première étant celle qui suivait une reconstruction. La
-      fenêtre est cadencée en TEMPS RÉEL : le nombre de tics réellement
-      exécutés dépend de la charge de la machine, comme la trace du témoin
-      (§« Comment se servir de ce fichier »). Les chiffres du compactage, eux,
-      sont restés fixes. À citer avec la passe qui les a produits, et à ne pas
-      prendre pour un différentiel.
+- [ ] **Une passe sur onze s'est écartée, et on ne sait pas pourquoi.** À
+      graine et touches identiques : dix passes au chiffre près (7 décharges,
+      472 272 o, 514 pris, crête 187) et **une seule** partie bien plus loin
+      (9 décharges, 16 837 pris, 241 lutins vus). Deux explications ont été
+      essayées et **écartées** :
+
+      - *la compilation à la volée du premier lancement* — non : une
+        reconstruction forcée suivie de trois passes rend les trois fois le
+        chiffre commun ;
+      - *la cadence en temps réel* — non : `IsharView.Run` ne prend la montre
+        (`chrono.Elapsed`) que hors capture ; sous `--frames N`, `_capped` est
+        posé et c'est **un tic par image**, sans horloge (`IsharView.cs:312`).
+
+      Reste la piste la plus simple, non établie : la passe écartée tournait
+      dans une **vraie fenêtre**, sans `SDL_VIDEODRIVER=dummy`, donc exposée
+      aux évènements de souris et de clavier de la machine — et un évènement
+      égaré au bon moment fait franchir le menu du titre, ce qui ressemble
+      exactement à « la partie va plus loin ». Trois passes en `dummy` sont
+      stables, mais elles ne prouvent rien : la ligne de base l'était déjà. La
+      recette du banc, en tête de ce fichier, pose les deux pilotes `dummy` ;
+      **les omettre était l'erreur**, et c'est ce qu'il faut corriger avant de
+      chercher plus loin.
+
+      Sans `ISHAR_SEED`, en revanche, la variance est attendue et expliquée :
+      `op_2A` à opérande nulle sème depuis `Environment.TickCount64`
+      (`Machine.cs:5544`). Les relevés sans graine — 137, 139, 14 146
+      enregistrements pris — n'ont rien d'énigmatique.
 - [x] **Les verrous en attendant** : aucun maillon hors du réservoir n'entre
       dans une chaîne ni dans la liste libre, et chaque refus se compte. Un
       réservoir perdu devient une anomalie mesurée au lieu d'une partie ruinée.
