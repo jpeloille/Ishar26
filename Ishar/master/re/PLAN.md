@@ -195,6 +195,15 @@ tenait dans une instruction.
       **masquerait tous les arrêts**. Les deux sorties sont pourtant le même
       `add sp, 2 / ret` dans l'original : c'est le portage qui a greffé sur
       `TickYield` un sens que l'original n'a pas.
+- [x] **Ce que JOUER dit, et que le banc ne pouvait pas dire.** Compteurs posés
+      sur les trois chemins (`HorsFilPrincipal`, imprimés en fin de course) :
+      sur six parties relancées d'affilée, **0 fin de corps, 8 `cstart` hors du
+      fil principal, 0 `cleave`** ; sur deux cents pas de marche, **0 / 2 / 0**.
+      Deux conclusions, opposées, et il faut les deux :
+      la moitié `op_11`/`FinDeCorps` du correctif n'est **jamais franchie** en
+      jouant — elle reste sans épreuve ; la moitié `cstart` hors fil, elle,
+      **l'est**, plusieurs fois par partie, là où `--boot` ne la touchait
+      jamais. Ce que ce banc-ci ne pouvait pas valider, une partie le franchit.
 - [ ] **Valider au banc souris.** Mesuré : `--boot`, 2 500 tics, **1 209 453
       instructions avant comme après, au pas près**, et `op_11` n'est jamais
       franchi hors du fil principal sur 39 Mo de trace. L'introduction ne prend
@@ -347,10 +356,16 @@ mille tics. Trois pannes en sont sorties d'un coup, et la première n'avait rien
       `es:[-0x10]`. Le témoin contourne par `entidx = prevent` ; ici le
       successeur est lu **avant** la mise à mort.
 
-      `KillTask` reste inchangé : il **ne descend pas la zone des tâches**
-      (`083DC` / `083DE`) et ne corrige pas les `atent` survivants (`08402`) —
-      `_contextesLibres` (liste libre, meilleur ajustement, fusion des voisins,
-      rembobinage du sommet) tient à la place, déviation assumée. C'est cette
+      `KillTask` **descend désormais la zone des tâches** (`083CD`..`083DC` la
+      copie, `083DE` le recul de `finent`, `08402` les `atent` survivants) —
+      voir `DescendreZone`. La liste libre reste en repli pour le seul cas que
+      l'original traite en relançant l'interprétation (le tueur au-dessus de sa
+      victime), jamais rencontré en 142 morts mesurées. Ce qui a tranché :
+      une partie arrêtée au tic 11 123 avec **582 nés, 560 rendus** — pas de
+      fuite — et **1 148 o libres en cinq trous** contre **408 d'un seul
+      tenant** demandés. L'émiettement, donc ; et seul le déplacement recolle
+      des trous qui ne se touchent pas. Le portage d'avant reste accessible
+      par `ISHAR_TAS=1`. C'est cette
       zone-là, pas le tas des ressources, qui cause le §AO : elle monte depuis
       la table d'objets vers le réservoir d'enregistrements, quand le tas des
       ressources vit **au-dessus** du bytecode. Les deux ne se touchent pas, et

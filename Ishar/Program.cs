@@ -390,9 +390,15 @@ if (bootPath is not null)
     Console.WriteLine($"liste d'affichage : {liste.Count} bloc(s), palette "
                       + (machine.PaletteVga is null ? "aucune" : "VGA")
                       + (machine.PaletteSale ? ", fondu en cours" : ""));
-    foreach (var (e, ctx, awake, pc, nrec) in machine.Tasks())
+    var vivantes = 0;
+    foreach (var (e, ctx, awake, pc, nrec, taille) in machine.Tasks())
+    {
+        vivantes += taille;
         Console.WriteLine($"    tache {e,2} : contexte {ctx:X5}, {(awake ? "eveillee" : "endormie")}, "
-                          + $"PC {pc:X5}, {nrec} enregistrement(s)");
+                          + $"PC {pc:X5}, {nrec} enregistrement(s), bloc de {taille} o");
+    }
+
+    Console.WriteLine($"    blocs vivants : {vivantes} o");
     foreach (var (id, flags, node, chaine, tracables) in machine.ElementsState())
         Console.WriteLine($"    element {id:X} : drapeaux {flags:X2}, noeud {node:X5}, "
                           + $"{chaine} enregistrement(s), {tracables} tracable(s)");
@@ -549,6 +555,29 @@ Console.WriteLine($"budgets de pas epuises : {vm.BudgetsEpuises:N0}");
 Console.WriteLine($"enregistrements : {vm.Enregistrements.Pris:N0} pris, "
                   + $"{vm.Enregistrements.Rendus:N0} rendus, crete {vm.Enregistrements.Crete}"
                   + $", {vm.MaillonsAberrants:N0} maillon(s) aberrant(s)");
+// La zone des taches, celle qui monte vers le reservoir d'enregistrements
+// (§AO). Nes contre rendus dit s'il s'agit d'une fuite ; les trous et leurs
+// octets, s'il s'agit d'un emiettement ; la somme des blocs VIVANTS, d'une
+// demande qui depasse la place. Les trois se corrigent autrement.
+Console.WriteLine($"contextes : {vm.Contextes.Nes:N0} nes, {vm.Contextes.Rendus:N0} rendus, "
+                  + $"{vm.Contextes.Reutilises:N0} repris, {vm.Contextes.Libres} trou(s) "
+                  + $"de {vm.Contextes.Octets:N0} o, alloc {vm.SondeAlloc:X5}");
+var octetsVivants = 0;
+foreach (var (e, ctx, awake, pc, nrec, taille) in vm.Tasks())
+{
+    octetsVivants += taille;
+    Console.WriteLine($"    tache {e,3} : contexte {ctx:X5}, {(awake ? "eveillee" : "endormie")}, "
+                      + $"PC {pc:X5}, {nrec} enregistrement(s), bloc de {taille} o");
+}
+
+Console.WriteLine($"    blocs vivants : {octetsVivants:N0} o");
+Console.WriteLine($"compactage de la zone des taches : {vm.CompactagesZone.Fois:N0} fois, "
+                  + $"{vm.CompactagesZone.Octets:N0} o repris, {vm.CompactagesZone.Refus} refus");
+Console.WriteLine($"morts de taches : {vm.Morts.Par} (4=op_44, 1=op_41, D=op_DE, c=compactage), "
+                  + $"{vm.Morts.AuDessus} tueur(s) au-dessus de leur victime");
+Console.WriteLine($"hors du fil principal : {vm.HorsFilPrincipal.FinsDeCorps:N0} fin(s) de corps, "
+                  + $"{vm.HorsFilPrincipal.CstartsHorsFil:N0} cstart, "
+                  + $"{vm.HorsFilPrincipal.CleavesHorsFil:N0} cleave");
 Console.WriteLine($"compactage du tas : {vm.Compactages.Fois:N0} decharge(s), "
                   + $"{vm.Compactages.Octets:N0} o repris dont {vm.Compactages.Deplaces:N0} deplaces, "
                   + $"{vm.Compactages.Taches:N0} tache(s) emportee(s), "

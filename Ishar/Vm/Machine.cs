@@ -92,6 +92,11 @@ public sealed class Machine
                             + $" crete {_recordsCrete}, {_recordsPris - _recordsRendus} tenus"
                             + (_recordFreeHead == 0 ? "  — RESERVOIR A SEC" : ""));
                 w.WriteLine($"budgets de pas epuises : {_budgetsEpuises}");
+                w.WriteLine($"contextes : {_contextesNes} nes, {_contextesRendus} rendus, "
+                            + $"{_contextesReutilises} repris, {_contextesLibres.Count} trou(s) "
+                            + $"de {OctetsLibres} o, alloc {_allocPtr:X5}"
+                            + (_recordsDebut != 0 && _allocPtr > _recordsDebut
+                                ? "  — DANS LE RESERVOIR" : ""));
                 w.WriteLine($"souris ({MouseX}, {MouseY}) boutons {MouseButtons}");
                 w.WriteLine($"trace direct : {PixelsPoses.Count} pixel(s), "
                             + $"{RectanglesPoses.Count} rectangle(s)");
@@ -961,7 +966,17 @@ public sealed class Machine
             System.Console.Error.WriteLine(
                 $"TAS SATURE tic {Tick} : le contexte {bas:X5}..{bp + size:X5} empiete sur le "
                 + $"reservoir [{_recordsDebut:X5}..{_recordsFin:X5}] — la zone des taches "
-                + $"ne redescend pas (IMG:083DC){(_reprendreContextes ? "" : ", ISHAR_TAS=0")}");
+                + $"ne redescend pas (IMG:083DC){(_reprendreContextes ? "" : ", ISHAR_TAS=0")}"
+                // Le message disait que la zone MONTE, jamais pourquoi. Trois
+                // causes donnent la meme montee et appellent trois correctifs
+                // sans rapport : une FUITE (des taches qui meurent sans rendre
+                // leur bloc), un EMIETTEMENT (des trous qu'aucune naissance ne
+                // reprend), ou une DEMANDE reelle qui depasse la zone. Ces cinq
+                // nombres les separent ; sans eux le correctif se choisit a
+                // l'aveugle, et celui d'en face est un compactage de memoire.
+                + $"\n    contextes : {_contextesNes} nes, {_contextesRendus} rendus, "
+                + $"{_contextesReutilises} repris, {_contextesLibres.Count} trou(s) "
+                + $"de {OctetsLibres} o au total, alloc {_allocPtr:X5}");
 
         // IMG:08286 — l'entree de la table d'objets recoit le contexte.
         Memory.WriteWord(Layout.ObjectTableOffset + tableEntry, (ushort)bp);
@@ -1017,6 +1032,7 @@ public sealed class Machine
             _allocPtr = bp + size;                        // ss:[0BD8] (IMG:08292)
 
         _blocDuContexte[bp] = (alloc, bp + size);
+        _contextesNes++;
 
         _trace.Note($"objet {tableEntry} : contexte {bp:X5}, pile {stackBase:X5}, "
                     + $"zone de {size:X4} o, PC initial charge+{2 + Desc(2):X4}");
@@ -1257,7 +1273,7 @@ public sealed class Machine
                 {
                     _trace.Note($"compactage : la tache {e} tenait la ressource {id:X}");
                     _compacteTaches++;
-                    KillTask(e);                          // IMG:07FD9
+                    KillTask(e, 'c');                     // IMG:07FD9
                 }
                 else
                 {
@@ -1499,19 +1515,34 @@ public sealed class Machine
     /// d'objets est déchaînée puis rendue.
     /// </summary>
     /// <remarks>
-    /// L'original redescend en outre la zone des tâches (<c>IMG:083DC</c> /
-    /// <c>IMG:083DE</c>) et corrige les contextes survivants
-    /// (<c>IMG:08402</c>) : ici <see cref="_contextesLibres"/> tient une liste
-    /// libre à la place, déviation assumée et documentée là-bas.
+    /// <para>
+    /// Elle redescend aussi la zone des tâches — <c>IMG:083DC</c> (la copie),
+    /// <c>IMG:083DE</c> (<c>finent</c> recule), <c>IMG:08402</c> (les
+    /// contextes survivants). C'est le <b>seul</b> mécanisme de reprise de
+    /// <c>ss:[0BD8]</c> ; le listing le dit sans détour, et une liste libre ne
+    /// le remplace qu'à peu près. Voir <see cref="DescendreZone"/>.
+    /// </para>
     /// </remarks>
-    private void KillTask(int entry)
+    private void KillTask(int entry, char par = '?')
     {
         var ctx = Memory.ReadWord(Layout.ObjectTableOffset + entry);
         if (ctx == 0)
             return;
 
-        ViderEnregistrements(ctx);
-        RendreContexte(ctx);
+        // AVANT de porter le compactage de la zone (IMG:083DC), il faut savoir
+        // si le cas dangereux se presente : la tache qui TUE est-elle au-dessus
+        // de sa victime ? Si oui, son propre bloc descend sous ses pieds, et
+        // `Context`, `Pc`, `TaskBase` — tenus hors de la memoire de la VM —
+        // deviennent faux. L'original s'en sort en relancant l'interpretation
+        // (IMG:0837D, cinquieme appelant de la boucle) ; nous, il faudrait les
+        // recaler. Compter d'abord, porter ensuite.
+        _mortsPar[par] = _mortsPar.GetValueOrDefault(par) + 1;
+        if (Context > ctx && Context != _rootContext)
+            _mortsAuDessus++;
+
+        ViderEnregistrements(ctx);                        // IMG:083AE — cerasall
+        if (!DescendreZone(ctx))
+            RendreContexte(ctx);                          // le repli : la liste libre
         Memory.WriteWord(Layout.ObjectTableOffset + entry, 0);
 
         for (var e = 0; ;)
@@ -1610,7 +1641,16 @@ public sealed class Machine
     /// <summary>Le bloc occupé par chaque contexte vivant, indexé par son <c>bp</c>.</summary>
     private readonly Dictionary<int, (int Debut, int Fin)> _blocDuContexte = [];
 
-    private long _contextesRendus, _contextesReutilises;
+    private long _contextesRendus, _contextesReutilises, _contextesNes;
+
+    /// <summary>Par quel chemin les tâches meurent, et combien tuent d'en haut.</summary>
+    private readonly Dictionary<char, long> _mortsPar = [];
+    private long _mortsAuDessus;
+
+    /// <summary>Les morts de tâches par opcode, et celles où le tueur est au-dessus.</summary>
+    public (string Par, long AuDessus) Morts =>
+        (string.Join(" ", _mortsPar.OrderBy(kv => kv.Key).Select(kv => $"{kv.Key}:{kv.Value}")),
+         _mortsAuDessus);
 
     /// <summary>
     /// <c>ISHAR_TAS=0</c> — rend l'allocateur à son avancement pur, sans reprise.
@@ -1625,9 +1665,133 @@ public sealed class Machine
     private readonly bool _reprendreContextes =
         Environment.GetEnvironmentVariable("ISHAR_TAS") != "0";
 
-    /// <summary>Combien de blocs de contexte ont été rendus, et resservis.</summary>
-    public (long Rendus, long Reutilises, int Libres) Contextes =>
-        (_contextesRendus, _contextesReutilises, _contextesLibres.Count);
+    /// <summary>
+    /// <c>ISHAR_TAS=1</c> — s'en tenir à la liste libre, sans le compactage.
+    /// </summary>
+    /// <remarks>
+    /// Trois états, comme <c>ISHAR_TRI</c> et <c>ISHAR_EFFACE</c> : <c>0</c>
+    /// l'avancement pur (rejoue le §AO), <c>1</c> la liste libre seule (le
+    /// portage d'hier, celui qui a sauté chez Julien), et par défaut le
+    /// compactage du binaire. Mesurer les trois vaut mieux que croire l'un.
+    /// </remarks>
+    private readonly bool _compactageZone =
+        Environment.GetEnvironmentVariable("ISHAR_TAS") != "1";
+
+    private long _zoneCompactages, _zoneOctets, _zoneRefus;
+
+    /// <summary>Le compactage de la zone des tâches : fois, octets repris, refus.</summary>
+    public (long Fois, long Octets, long Refus) CompactagesZone =>
+        (_zoneCompactages, _zoneOctets, _zoneRefus);
+
+    /// <summary>Combien de blocs de contexte sont nés, ont été rendus, et resservis.</summary>
+    public (long Nes, long Rendus, long Reutilises, int Libres, int Octets) Contextes =>
+        (_contextesNes, _contextesRendus, _contextesReutilises,
+         _contextesLibres.Count, OctetsLibres);
+
+    /// <summary>Les octets que la liste libre tient, tous trous confondus.</summary>
+    /// <remarks>
+    /// Le NOMBRE de trous ne dit rien seul : trois trous de mille octets et
+    /// trois cents trous de dix ne se corrigent pas de la même façon.
+    /// </remarks>
+    private int OctetsLibres => _contextesLibres.Sum(b => b.Fin - b.Debut);
+
+    /// <summary>
+    /// <c>IMG:083B1</c>..<c>08405</c> — la zone des tâches REDESCEND : le bloc
+    /// du mort est recouvert par tout ce qui le surplombe, l'allocateur recule
+    /// d'autant, et les contextes survivants sont recalés.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// C'est ce qui manquait, et la mesure l'a tranché. Une partie de Julien,
+    /// arrêtée au tic 11 123 : <b>582 contextes nés, 560 rendus</b> — aucune
+    /// fuite — mais la place libre tenait en <b>cinq trous de 1 148 o</b>
+    /// quand la naissance suivante en demandait <b>408 d'un seul tenant</b>.
+    /// Il y avait donc presque trois fois assez de place, et pas une case où
+    /// la mettre : l'allocateur a avancé, et il est entré dans le réservoir
+    /// d'enregistrements. Une liste libre recolle les trous VOISINS ; seul le
+    /// déplacement les rend voisins.
+    /// </para>
+    /// <para>
+    /// Ce que l'original n'a pas à corriger et nous si : <c>Context</c> est
+    /// tenu hors de la mémoire de la VM. Les pointeurs de pile, eux, sont
+    /// rangés en relatif (<c>spOffset</c>, <c>bp-0x0A</c>) et voyagent avec
+    /// leur bloc — <c>ss:[0C56]</c> compris. Les enregistrements ne portent
+    /// aucune adresse de contexte (<see cref="AllocateRecord"/>), et les
+    /// nœuds d'élément vivent dans la RACINE, qui est le bloc le plus bas et
+    /// ne bouge jamais.
+    /// </para>
+    /// <para>
+    /// <b>Un refus, et il est mesuré.</b> Si la tâche qui tue est un AUTRE
+    /// contexte situé au-dessus de sa victime, son propre bloc descendrait
+    /// sous ses pieds au milieu de son tour. L'original relance
+    /// l'interprétation (<c>IMG:0837D</c> est le cinquième appelant de la
+    /// boucle) ; ici on rend la main à la liste libre pour cette mort-là.
+    /// Compté sur 142 morts de tâches en jouant — parties relancées et marche
+    /// — le cas ne s'est présenté <b>aucune fois</b>. Le suicide (<c>op_44</c>,
+    /// le contexte courant EST la victime) ne compte pas : la tâche s'arrête
+    /// aussitôt.
+    /// </para>
+    /// </remarks>
+    private bool DescendreZone(int bp)
+    {
+        if (!_compactageZone || !_reprendreContextes)
+            return false;
+
+        if (!_blocDuContexte.TryGetValue(bp, out var bloc))
+            return false;                                 // la racine, ou déjà rendu
+
+        if (Context >= bloc.Fin)                          // le tueur est au-dessus
+        {
+            _zoneRefus++;
+            return false;
+        }
+
+        _blocDuContexte.Remove(bp);
+        var recul = bloc.Fin - bloc.Debut;
+
+        // IMG:083CD..083DC — `rep movsw` : de la fin du mort jusqu'à `finent`.
+        Memory.Deplacer(bloc.Debut, bloc.Fin, _allocPtr - bloc.Fin);
+        _allocPtr -= recul;                               // IMG:083DE
+        _zoneCompactages++;
+        _zoneOctets += recul;
+
+        // IMG:083EA..08405 — la table d'objets, chaîne ACTIVE : tout contexte
+        // au-dessus du mort recule d'autant. Le mort lui-même vaut `bp` et
+        // n'est donc pas touché ; son entrée est rendue juste après.
+        for (var e = 0; ;)
+        {
+            var c = Memory.ReadWord(Layout.ObjectTableOffset + e);
+            if (c > bp)
+                Memory.WriteWord(Layout.ObjectTableOffset + e, (ushort)(c - recul));
+
+            e = Memory.ReadWord(Layout.ObjectTableOffset + e + 4);
+            if (e == 0)
+                break;
+        }
+
+        // Nos propres tables, que l'original n'a pas.
+        foreach (var k in _blocDuContexte.Keys.Where(k => k > bp).ToList())
+        {
+            var b = _blocDuContexte[k];
+            _blocDuContexte.Remove(k);
+            _blocDuContexte[k - recul] = (b.Debut - recul, b.Fin - recul);
+        }
+
+        for (var i = 0; i < _contextesLibres.Count; i++)
+            if (_contextesLibres[i].Debut > bp)
+                _contextesLibres[i] = (_contextesLibres[i].Debut - recul,
+                                       _contextesLibres[i].Fin - recul);
+        for (var i = 0; i < _contextesEnQuarantaine.Count; i++)
+            if (_contextesEnQuarantaine[i].Debut > bp)
+                _contextesEnQuarantaine[i] = (_contextesEnQuarantaine[i].Debut - recul,
+                                              _contextesEnQuarantaine[i].Fin - recul);
+
+        if (Context > bp)
+            Context -= recul;
+
+        _contextesRendus++;
+        return true;
+    }
 
     /// <summary>
     /// Rend le bloc d'un contexte mort — en quarantaine jusqu'au tic suivant.
@@ -1931,6 +2095,23 @@ public sealed class Machine
                 var m = $"budget epuise ({maxSteps} pas) : tache {_taskIndex}, "
                         + $"contexte {Context:X5}, de {depart:X5} a {Pc:X5}"
                         + $" — {_budgetsEpuises}e fois";
+
+                // Un tic qui part ET arrive au meme PC ne progresse pas : la
+                // tache tourne sur place, elle n'attend pas son tour. Une
+                // tache qui ne finit jamais ne meurt jamais, et son bloc de
+                // contexte ne redescend pas — c'est ainsi que la zone des
+                // taches monte jusqu'au reservoir (§AO). Le dire ici coute
+                // trois lectures ; le deviner apres coup coute une partie.
+                if (depart == Pc)
+                {
+                    var o = new System.Text.StringBuilder();
+                    for (var k = Pc; k < Pc + 8; k++)
+                        o.Append($"{Memory.ReadByte(k):X2} ");
+                    m += $"\n    TOURNE SUR PLACE : ressource {Memory.ReadWord(Context - 0x10):X4}, "
+                         + $"octets [{o.ToString().TrimEnd()}], "
+                         + $"alloc {_allocPtr:X5}, {_contextesNes} contexte(s) nes";
+                }
+
                 _trace.Note(m);
                 System.Console.Error.WriteLine(m);
             }
@@ -2256,6 +2437,17 @@ public sealed class Machine
     /// </para>
     /// </remarks>
     private short _pileGestionnaire;
+
+    // Les trois chemins que le correctif de la pile des gestionnaires a
+    // ouverts (commit 6604c36, PLAN §0 quater). Le banc `--boot` ne les
+    // franchit JAMAIS — 1 209 453 pas identiques avant et apres — donc rien
+    // n'y avait encore ete eprouve. Les compter en JOUANT est le seul moyen
+    // de savoir si ce correctif est meme sur le chemin de ce qu'on debogue.
+    private long _finsDeCorps, _cstartsHorsFil, _cleavesHorsFil;
+
+    /// <summary>Les trois chemins hors du fil principal, et combien de fois franchis.</summary>
+    public (long FinsDeCorps, long CstartsHorsFil, long CleavesHorsFil) HorsFilPrincipal =>
+        (_finsDeCorps, _cstartsHorsFil, _cleavesHorsFil);
 
     /// <summary>Empile le compteur de programme — préambule des opcodes d'appel <c>05</c>–<c>07</c>.</summary>
     /// <summary>
@@ -2979,6 +3171,7 @@ public sealed class Machine
                 // quand rien n'a ete empile depuis l'entree.
                 if (!InMainThread && StackPointer >= _pileGestionnaire)
                 {
+                    _finsDeCorps++;
                     text = "op_11 fin du corps du gestionnaire";
                     throw new FinDeCorps(p);
                 }
@@ -3028,6 +3221,8 @@ public sealed class Machine
                     return p + saut;
                 }
 
+                _cstartsHorsFil++;
+
                 // IMG:2752 — depuis un gestionnaire : le fil principal reprendra
                 // a la cible, et la tache est reveillee (bp-4 et bp-1 a 1).
                 //
@@ -3075,6 +3270,7 @@ public sealed class Machine
                     return TaskBase + retour;
                 }
 
+                _cleavesHorsFil++;
                 _pileGestionnaire = (short)(caseRetour + 2);   // IMG:027E0
                 Memory.WriteWord(Context - 8, (ushort)retour);
                 text = "op_33 rend la main au fil principal";
@@ -5051,7 +5247,7 @@ public sealed class Machine
                     throw new TaskYield();
                 }
 
-                KillTask(entry);
+                KillTask(entry, '4');
                 text = $"op_44 fin de la tache {entry}";
                 throw new TaskYield();
             }
@@ -5061,7 +5257,7 @@ public sealed class Machine
             {
                 var poignee = Evaluate(ref p);
                 if (poignee > 0)
-                    KillTask(poignee);
+                    KillTask(poignee, '1');
                 text = $"op_41 fin de tache ({poignee})";
                 return p;
             }
@@ -5115,7 +5311,7 @@ public sealed class Machine
             {
                 var poignee = Evaluate(ref p);            // IMG:2D80 : call 69A9
                 if (poignee > 0)
-                    KillTask(poignee);
+                    KillTask(poignee, 'D');
                 text = $"op_DE fin de tache ({poignee})";
                 return p;
             }
@@ -8201,8 +8397,14 @@ public sealed class Machine
         }
     }
 
-    /// <summary>Diagnostic : les tâches vivantes, leur état et leur compteur.</summary>
-    public IEnumerable<(int Entry, int Context, bool Awake, int Pc, int Records)> Tasks()
+    /// <summary>Diagnostic : les tâches vivantes, leur état, leur compteur et leur bloc.</summary>
+    /// <remarks>
+    /// Le BLOC est ce qui compte quand la zone des tâches sature : le contexte
+    /// seul ne dit pas combien de place la tâche occupe, et la somme des blocs
+    /// vivants est la seule chose à comparer aux 23 ko qui séparent la table
+    /// d'objets du réservoir d'enregistrements.
+    /// </remarks>
+    public IEnumerable<(int Entry, int Context, bool Awake, int Pc, int Records, int Taille)> Tasks()
     {
         for (var e = 0; ;)
         {
@@ -8214,7 +8416,8 @@ public sealed class Machine
                      r = Memory.ReadWord(r + 4))
                     n++;
                 yield return (e, ctx, Memory.ReadByte(ctx - 4) != 0,
-                    Memory.ReadFarPointer(ctx - 8), n);
+                    Memory.ReadFarPointer(ctx - 8), n,
+                    _blocDuContexte.TryGetValue(ctx, out var b) ? b.Fin - b.Debut : 0);
             }
 
             e = Memory.ReadWord(Layout.ObjectTableOffset + e + 4);

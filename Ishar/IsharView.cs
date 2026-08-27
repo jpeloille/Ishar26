@@ -888,8 +888,10 @@ public sealed class IsharView : IDisposable
             System.Console.Error.WriteLine(
                 $"SONDE tic {_ticks} : blits {blits.Count}, libres {_machine.SondeLibres()}, "
                 + $"tenus {_machine.SondeTenus}, aberrants {_machine.MaillonsAberrants}, "
-                + $"ctx {_machine.Contextes.Rendus} rendus/{_machine.Contextes.Reutilises} repris/"
-                + $"{_machine.Contextes.Libres} trous, alloc {_machine.SondeAlloc:X5}"
+                + $"ctx {_machine.Contextes.Nes} nes/{_machine.Contextes.Rendus} rendus/"
+                + $"{_machine.Contextes.Reutilises} repris/"
+                + $"{_machine.Contextes.Libres} trous de {_machine.Contextes.Octets} o, "
+                + $"alloc {_machine.SondeAlloc:X5}"
                 + $", suivies {_machine.EntitesSuivies}"
                 + $", nb->txt {_machine.ConversionsNombre}"
                 + $", rejets {_machine.Rejets.SansLutin} sans lutin/"
