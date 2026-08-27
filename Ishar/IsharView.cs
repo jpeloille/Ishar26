@@ -49,7 +49,23 @@ public sealed class IsharView : IDisposable
     private readonly int _shotStep = 1;
     private readonly bool _capped;
 
-    private readonly Dictionary<int, byte> _autoKeys = [];
+    /// <summary>
+    /// <c>ISHAR_AUTOKEY=tic[:caractère[:modificateurs]]</c> — la touche à
+    /// enfoncer, et l'état des touches de modification pendant qu'elle l'est.
+    /// </summary>
+    /// <remarks>
+    /// Le livret (ERGONOMIE) donne au clavier de quoi tout piloter :
+    /// <c>CTRL</c> + pavé numérique <c>1</c>..<c>6</c> pour les six
+    /// déplacements, <c>CTRL+7</c> pour le panneau tactique, <c>CTRL+9</c> pour
+    /// la sauvegarde, <c>F1</c>..<c>F10</c> pour les <c>ACTION</c>/<c>ATTACK</c>
+    /// des cinq personnages. Rien de tout cela n'est atteignable sans les
+    /// modificateurs : <see cref="Clavier.Enfoncer"/> ne renseigne que la
+    /// touche, et le mode <c>oshiftkey</c> lit <see cref="Clavier.Modificateurs"/>,
+    /// que seule une vraie frappe SDL posait jusqu'ici.
+    /// Les drapeaux sont ceux d'<c>INT 16h AH=02h</c> : <c>0x01</c> SHIFT droit,
+    /// <c>0x02</c> SHIFT gauche, <c>0x04</c> CTRL, <c>0x08</c> ALT.
+    /// </remarks>
+    private readonly Dictionary<int, (byte Code, byte Mod)> _autoKeys = [];
 
     /// <summary>
     /// <c>ISHAR_CLIC=x,y[,bouton]:debut[,pas]</c> — pose la souris et enfonce
@@ -92,6 +108,42 @@ public sealed class IsharView : IDisposable
 
     private bool _gelEcrit;
 
+    /// <summary>
+    /// <c>ISHAR_PILOTE=&lt;rép&gt;</c> — pilotage pas à pas par deux tubes nommés.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <c>ISHAR_AUTOKEY</c> et <c>ISHAR_CLICS</c> figent la séquence AU
+    /// LANCEMENT : aucune décision ne peut se prendre sur ce que l'écran vient
+    /// de montrer, et un joueur qui ne regarde pas martèle « avancer » contre
+    /// une haie. Ici le jeu lit ses ordres dans <c>&lt;rép&gt;/ordres</c> et
+    /// répond dans <c>&lt;rép&gt;/etat</c>, une ligne par ordre :
+    /// </para>
+    /// <code>
+    /// touche 0x38 [modificateurs] [delai]   -> enfoncée deux tics, « fait tic=N »
+    /// attends N                              -> N tics plus tard, « fait tic=N »
+    /// capture /chemin.ppm                    -> la planche écrite, « fait tic=N »
+    /// fin                                    -> le jeu s'arrête
+    /// </code>
+    /// <para>
+    /// Chaque ordre reçoit exactement UNE réponse : le pilote et le jeu
+    /// avancent au pas, sans course. L'ouverture d'un tube nommé bloque
+    /// jusqu'à l'autre bout — les deux côtés ouvrent <c>ordres</c> puis
+    /// <c>etat</c>, dans cet ordre, sans quoi chacun attendrait l'autre.
+    /// </para>
+    /// </remarks>
+    private readonly string? _piloteDir = Environment.GetEnvironmentVariable("ISHAR_PILOTE");
+    private readonly System.Collections.Concurrent.ConcurrentQueue<string> _piloteOrdres = new();
+    private StreamWriter? _piloteEtat;
+    private byte _piloteCar;
+    private int _piloteRelache = -1, _piloteReponse = -1;
+    private bool _piloteClic;
+    private string? _piloteCapture;
+
+    /// <summary><c>ISHAR_POSITION=N</c> — relève la position du groupe tous les N tics.</summary>
+    private readonly int _position =
+        int.TryParse(Environment.GetEnvironmentVariable("ISHAR_POSITION"), out var _p) ? _p : 0;
+
     /// <summary><c>ISHAR_EFFACE=1</c> — voir <see cref="Render"/>.</summary>
     private readonly bool _efface =
         Environment.GetEnvironmentVariable("ISHAR_EFFACE") == "1";
@@ -130,9 +182,11 @@ public sealed class IsharView : IDisposable
                 var champs = t.Split(':');
                 if (!int.TryParse(champs[0], out var tic))
                     continue;
-                _autoKeys[tic] = champs.Length > 1
-                    ? (byte)Convert.ToInt32(champs[1], champs[1].StartsWith("0x") ? 16 : 10)
-                    : (byte)0x0D;
+                static byte Lire(string v) =>
+                    (byte)Convert.ToInt32(v, v.StartsWith("0x") ? 16 : 10);
+
+                _autoKeys[tic] = (champs.Length > 1 ? Lire(champs[1]) : (byte)0x0D,
+                                  champs.Length > 2 ? Lire(champs[2]) : (byte)0);
             }
 
         if (Environment.GetEnvironmentVariable("ISHAR_SOURIS") is { Length: > 0 } sm)
@@ -282,6 +336,15 @@ public sealed class IsharView : IDisposable
         }) { IsBackground = true, Name = "garde" };
         garde.Start();
 
+        if (_piloteDir is not null)
+            new Thread(() =>
+            {
+                using var ordres = new StreamReader(Path.Combine(_piloteDir, "ordres"));
+                _piloteEtat = new StreamWriter(Path.Combine(_piloteDir, "etat")) { AutoFlush = true };
+                while (ordres.ReadLine() is { } ligne)
+                    _piloteOrdres.Enqueue(ligne);
+            }) { IsBackground = true, Name = "pilote" }.Start();
+
         var frames = 0;
         var chrono = System.Diagnostics.Stopwatch.StartNew();
         var precedent = 0.0;
@@ -367,13 +430,39 @@ public sealed class IsharView : IDisposable
                 _machine.MouseButtons = (short)(phase < 2 ? cq.Bouton : 0);
             }
 
-            if (_autoKeys.TryGetValue(_ticks, out var code))
-                _machine.Clavier.Enfoncer(_machine.Clavier.CodeAnalysePour(code));
+            if (_autoKeys.TryGetValue(_ticks, out var touche))
+            {
+                _machine.Clavier.Modificateurs = touche.Mod;
+                _machine.Clavier.Enfoncer(_machine.Clavier.CodeAnalysePour(touche.Code));
+            }
             else if (_autoKeys.TryGetValue(_ticks - 2, out var relachee))
-                _machine.Clavier.Relacher(_machine.Clavier.CodeAnalysePour(relachee));
+            {
+                _machine.Clavier.Relacher(_machine.Clavier.CodeAnalysePour(relachee.Code));
+                _machine.Clavier.Modificateurs = 0;
+            }
+
+            if (_piloteDir is not null)
+                Piloter();
+
+            // ISHAR_POSITION=N — les seize mots du bloc que la sauvegarde écrit
+            // en premier (`op_78` copie 128 octets depuis 0x1622). C'est là que
+            // vit la position du groupe : deux sauvegardes prises à deux
+            // endroits ne diffèrent que par l'octet 4 de ce bloc. Sans ce
+            // relevé on explore à l'aveugle, et on tourne en rond.
+            if (_position > 0 && _ticks % _position == 0)
+            {
+                var mots = string.Join(" ", Enumerable.Range(0, 16)
+                    .Select(k => $"{_machine.Memory.ReadWord(0x1622 + 2 * k):X4}"));
+                Console.Error.WriteLine($"POS tic {_ticks} : {mots}");
+            }
 
             _etape = $"rendu tic {_ticks}";
             Render();
+            if (_piloteCapture is { } demandee)
+            {
+                WritePpm(demandee);
+                _piloteCapture = null;
+            }
             _etape = $"audio tic {_ticks}";
             _audio?.Alimenter();
             _etape = $"evenements tic {_ticks}";
@@ -388,6 +477,80 @@ public sealed class IsharView : IDisposable
             WritePpm(shot);
 
         return 0;
+    }
+
+    /// <summary>Un tour de l'automate du pilote : relâcher, répondre, puis l'ordre suivant.</summary>
+    private void Piloter()
+    {
+        if (_piloteRelache >= 0 && _ticks >= _piloteRelache)
+        {
+            if (_piloteClic)
+            {
+                _machine.MouseButtons = 0;            // le bouton, pas la position
+                _piloteClic = false;
+            }
+            else
+            {
+                _machine.Clavier.Relacher(_machine.Clavier.CodeAnalysePour(_piloteCar));
+                _machine.Clavier.Modificateurs = 0;
+            }
+
+            _piloteRelache = -1;
+        }
+
+        if (_piloteReponse >= 0)
+        {
+            if (_ticks >= _piloteReponse && _piloteRelache < 0)
+            {
+                _piloteEtat?.WriteLine($"fait tic={_ticks}");
+                _piloteReponse = -1;
+            }
+
+            return;                                   // un ordre à la fois
+        }
+
+        if (!_piloteOrdres.TryDequeue(out var ordre))
+            return;
+
+        static byte Octet(string v) => (byte)Convert.ToInt32(v, v.StartsWith("0x") ? 16 : 10);
+        var c = ordre.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        switch (c[0])
+        {
+            case "touche":
+                _piloteCar = Octet(c[1]);
+                _machine.Clavier.Modificateurs = c.Length > 2 ? Octet(c[2]) : (byte)0;
+                _machine.Clavier.Enfoncer(_machine.Clavier.CodeAnalysePour(_piloteCar));
+                _piloteRelache = _ticks + 2;
+                _piloteReponse = _ticks + (c.Length > 3 ? int.Parse(c[3]) : 4);
+                break;
+            case "attends":
+                _piloteReponse = _ticks + Math.Max(1, int.Parse(c[1]));
+                break;
+            // souris x y [bouton] — pose le curseur, enfonce deux tics, relâche.
+            // La fiche de personnage et les menus n'ont pas d'équivalent
+            // clavier complet : équiper une arme passe par ici.
+            case "souris":
+                _machine.MouseX = short.Parse(c[1]);
+                _machine.MouseY = short.Parse(c[2]);
+                var bouton = c.Length > 3 ? short.Parse(c[3]) : (short)1;
+                if (bouton != 0)
+                {
+                    _machine.MouseButtons = bouton;
+                    _piloteClic = true;
+                    _piloteRelache = _ticks + 2;
+                }
+
+                _piloteReponse = _ticks + 4;
+                break;
+            case "capture":
+                _piloteCapture = c[1];                // écrite après le rendu de CE tic
+                _piloteReponse = _ticks + 1;
+                break;
+            case "fin":
+                _piloteEtat?.WriteLine($"fait tic={_ticks}");
+                _running = false;
+                break;
+        }
     }
 
     private void WritePpm(string path)
