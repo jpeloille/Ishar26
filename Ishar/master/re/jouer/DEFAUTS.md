@@ -45,6 +45,21 @@ voit, la cause si elle est connue, et où c'est tranché.
   sous menace (silhouette 0,57 puis rien). Un pilote qui note les monstres
   comme des murs empoisonne sa propre carte — corrigé dans `pilote.py`.
 
+## Relevés de partie (comportements du jeu, pas du portage)
+
+- **Les deux gardiens des abords sud tuent un duo de niveau 1.** Mesuré trois
+  fois : la vie d'ARAMIR fond de 0,87 à 0 en six échanges, riposte comprise,
+  épée en main et file indienne posée. Soit un mur de niveau voulu par le jeu
+  (revenir plus fort), soit nos coups ne portent pas — à départager en lisant
+  l'état du bouton ATTACK pendant la frappe.
+- **La file indienne protège réellement l'arrière** : BORMINA finit à 0,97
+  dans la campagne 3, quand la ligne la laissait à 0,05. Conforme au livret.
+- **Les monstres patrouillent** : la même case est tantôt libre, tantôt sous
+  menace. Un pilote qui note les monstres comme des murs empoisonne sa
+  propre carte — et une « menace » immuable au troisième passage n'est pas
+  une ronde mais un obstacle mal classé. Les deux règles sont dans
+  `pilote.py`.
+
 ## À surveiller en jouant
 
 - **L'effacement sélectif** (`ISHAR_EFFACE`, §0 bis du plan) : en combat, des

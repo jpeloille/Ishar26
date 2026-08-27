@@ -106,29 +106,58 @@ class Joueur:
 
     ESSAIS = 3          # trois « avancer » sans effet = un mur
     ATTENTE = 24        # tics laissés au jeu pour jouer le pas
-    SEUIL_PAS = 3.0     # en dessous, la vue n'a pas changé : pas de pas.
-                        # Un PNJ qui remue dans la plaine fait moins de 3 ;
-                        # un vrai pas en fait 10 à 50.
+
+    # Un pas se reconnaît à la GÉOMÉTRIE du changement, pas à sa moyenne.
+    # Relevé sur les 298 vues de la campagne du 27 août : un vrai pas
+    # redessine le sol d'un bord à l'autre — 100 % des colonnes touchées, la
+    # moyenne allant de 3,3 (plaine rase, seul le sol bouge, lignes 82..125)
+    # à 49 (un mur qui se rapproche, lignes 0..125). Un monstre qui s'anime
+    # devant nous ne touche que 27 % des colonnes, toujours les mêmes
+    # (96..163), pour une moyenne de 5. L'ancien seuil sur la moyenne (3,0)
+    # prenait l'un pour l'autre : un tiers des « pas » du journal étaient le
+    # gardien d'Angarahn en train de lever sa masse.
+    SEUIL_LARGEUR = 0.90  # au-delà, le monde entier a bougé : c'est un pas
+    SEUIL_BLOC = 0.60     # en deçà, le changement est LOCAL : quelqu'un devant
+    SEUIL_BRUIT = 1.0     # en dessous, rien n'a changé du tout
+
     SEUIL_EVENEMENT = 12  # le bandeau d'équipe bascule : quelque chose se joue
     SEUIL_NOIR = 20     # l'écran s'éteint : le groupe est mort
     SEUIL_MENACE = 0.45   # le ciel se remplit : quelqu'un est devant, et grand.
-                          # Les gardiens d'Angarahn font 0,93, le toit du
-                          # village 0,14, la plaine moins de 0,1.
+                          # Filet de second rang seulement : mesurée sur le
+                          # gardien au contact, la silhouette ne fait que 0,03
+                          # — c'est la bande de colonnes qui le débusque.
+    SEUIL_BLESSE = 0.60   # sous ce niveau de barre LIFE, on tente les soins
+    LARGEUR_ERRANT = 45   # au-delà, ce n'est pas un errant : c'est un colosse
+    CALME = 2             # tours sans coup reçu ni mouvement : le combat est fini
 
-    def __init__(self, pilote, travail):
+    def __init__(self, pilote, travail, carte=None):
+        """`carte` : le chemin d'un `carte.json` des campagnes passées. Le
+        monde ne change pas d'une graine à l'autre — ses murs non plus, et
+        les payer une seule fois est toute la raison d'être de la carte."""
         self.p = pilote
         self.travail = travail
         self.n = 0
         self.x, self.y, self.cap = 0, 0, None
         self.visites = {(0, 0): 1}
         self.murs = set()                     # arêtes (x, y, cap) bloquées
+        if carte and os.path.exists(carte):
+            deja = json.load(open(carte))
+            self.murs = {tuple(m) for m in deja.get("murs", [])}
         self.journal = open(os.path.join(travail, "journal.jsonl"), "w")
         self._vue = self._bandeau = None
         self.derniere_capture = None
-        self.vie = 1.0                        # la barre LIFE du premier personnage
+        self._vies = [0.0] * 5                # les cinq barres LIFE, à la dernière vue
+        self.vie = 1.0                        # celle du premier personnage (ARAMIR)
+        self.vitalite = 0.0                   # leur somme : la santé du GROUPE
+        self.soignes = {}                     # membre -> niveau au dernier soin
         self.recruter = True                  # tenter d'enrôler qui l'on croise
+        self.tentes = set()                   # cases où l'on a déjà tenté sa chance
+        self.echecs_enrolement = 0
+        self.recruter_apres = 0               # rang avant lequel on ne recrute plus
         self._dernier_abord = -99             # dernier essai d'enrôlement (en n)
         self._sans_objectif = 0               # le biais de cap, suspendu jusqu'à n
+        self._refrains = {}                   # (x, y, cap, quoi) -> combien de fois
+        self._reperes_notes = set()           # (x, y, cap) déjà signalés
 
     # -- l'observation ------------------------------------------------------
 
@@ -150,19 +179,37 @@ class Joueur:
         self._vue, self._bandeau = a[:158, :250], a[160:200, :250]
         self.cap, _, _ = direction(f)
 
-        # La barre LIFE du premier personnage : lignes 186..189, colonnes
-        # 21..59, orange tant qu'il vit. C'est le seul endroit où le jeu dit
-        # qu'ON NOUS FRAPPE — un monstre au contact ne se voit pas toujours,
-        # la barre qui descend se voit toujours.
-        barre = a[186:190, 21:60]
-        self.vie = float(((barre[:, :, 0] > 120)
-                          & (barre[:, :, 0] > barre[:, :, 2] + 40)).mean())
+        # Les cinq barres LIFE : lignes 186..189, colonnes 21..59 pour le
+        # premier, puis de 64 en 64. Orange tant que le personnage vit. C'est
+        # le seul endroit où le jeu dit qu'ON NOUS FRAPPE — un monstre au
+        # contact ne se voit pas toujours, la barre qui descend se voit
+        # toujours. Le GROUPE entier, pas ARAMIR seul : une campagne s'est
+        # déclarée à l'agonie avec BORMINA encore à mi-vie.
+        self._vies = [
+            float(((a[186:190, 21 + 64 * i:60 + 64 * i, 0] > 120)
+                   & (a[186:190, 21 + 64 * i:60 + 64 * i, 0]
+                      > a[186:190, 21 + 64 * i:60 + 64 * i, 2] + 40)).mean())
+            for i in range(5)]
+        self.vie = self._vies[0]
+        self.vitalite = sum(self._vies)
+
         if avant[0] is None:
-            return dict(d_vue=0.0, d_bandeau=0.0, noir=False)
+            return dict(d_vue=0.0, d_bandeau=0.0, noir=False,
+                        col=0.0, lig=0.0, boite=None)
+
+        ecart = np.abs(self._vue - avant[0])
+        # Le masque des pixels VRAIMENT changés (au-delà du tramage), et son
+        # étendue : c'est elle, et non la moyenne, qui sépare un déplacement
+        # d'une silhouette qui remue sur place.
+        masque = ecart.max(axis=2) > 10
+        colonnes, lignes = masque.any(axis=0), masque.any(axis=1)
+        xs, ys = np.where(colonnes)[0], np.where(lignes)[0]
         return dict(
-            d_vue=float(np.abs(self._vue - avant[0]).mean()),
+            d_vue=float(ecart.mean()),
             d_bandeau=float(np.abs(self._bandeau - avant[1]).mean()),
-            noir=float(self._vue.mean()) < self.SEUIL_NOIR)
+            noir=float(self._vue.mean()) < self.SEUIL_NOIR,
+            col=float(colonnes.mean()), lig=float(lignes.mean()),
+            boite=[int(xs[0]), int(xs[-1]), int(ys[0]), int(ys[-1])] if len(xs) else None)
 
     # -- les gestes ---------------------------------------------------------
 
@@ -177,11 +224,17 @@ class Joueur:
             self._noter(quoi="tour rate", voulu=cap)
 
     def _pas_de(self, touche, sens):
-        """Un pas vérifié : la touche, l'attente, et ce que l'écran en dit."""
+        """Un pas vérifié : la touche, l'attente, et ce que l'écran en dit.
+
+        Un pas redessine le sol d'un bord à l'autre de la vue ; une silhouette
+        qui s'anime ne noircit qu'une bande de colonnes, toujours la même.
+        C'est la LARGEUR du changement qui tranche, jamais sa moyenne.
+        """
         self.p.toucher(touche)
         self.p.attendre(self.ATTENTE)
         obs = self.observer()
-        obs["bouge"] = obs["d_vue"] > self.SEUIL_PAS
+        obs["bouge"] = (obs["col"] > self.SEUIL_LARGEUR
+                        and obs["d_vue"] > self.SEUIL_BRUIT)
         if obs["bouge"] and obs["d_bandeau"] <= self.SEUIL_EVENEMENT and not obs["noir"]:
             dx, dy = PAS_MONDE[self.cap]
             self.x, self.y = self.x + sens * dx, self.y + sens * dy
@@ -203,32 +256,79 @@ class Joueur:
             # bandeau ; un intérieur redessine le bandeau, il ne l'éteint pas.
             sombre = float((self._bandeau.sum(axis=2) < 120).mean())
             return "dialogue" if sombre > 0.45 else "interieur"
-        if silhouette(self.derniere_capture) > self.SEUIL_MENACE:
+        if self._bloc_devant(obs) or silhouette(self.derniere_capture) > self.SEUIL_MENACE:
             return "menace"
         return None
+
+    def _bloc_devant(self, obs):
+        """Le pas a échoué et quelque chose remue devant : c'est QUELQU'UN.
+
+        Un mur ne s'anime pas. Le gardien d'Angarahn, lui, ne noircit qu'une
+        bande de colonnes — 96..163, toujours la même — pendant que le reste
+        de la vue ne bouge pas d'un pixel. C'est ce qui le distingue à la fois
+        d'un pas (pleine largeur) et d'une haie (rien du tout), là où sa
+        silhouette dans le ciel ne vaut que 0,03 et passe sous tous les seuils.
+        """
+        return (obs.get("boite") is not None
+                and obs.get("col", 1.0) < self.SEUIL_BLOC
+                and obs.get("d_vue", 0.0) > self.SEUIL_BRUIT)
 
     # -- l'équipe et les rencontres ------------------------------------------
 
     def vies(self):
-        """Les cinq barres LIFE, de gauche à droite — 0 pour un cadre vide."""
-        a = np.asarray(Image.open(self.derniere_capture).convert("RGB"), dtype=int)
-        mesures = []
-        for i in range(5):
-            barre = a[186:190, 21 + 64 * i:60 + 64 * i]
-            mesures.append(float(((barre[:, :, 0] > 120)
-                                  & (barre[:, :, 0] > barre[:, :, 2] + 40)).mean()))
-        return mesures
+        """Les cinq barres LIFE, de gauche à droite — 0 pour un cadre vide.
+
+        Relevées par `observer()` sur la capture, pas relues du disque : toute
+        décision doit porter sur la MÊME image que celle qu'on vient de voir.
+        """
+        return list(self._vies)
 
     def membres(self):
         return sum(1 for v in self.vies() if v > 0.05)
 
+    def horizon(self):
+        """Ce qui se découpe sur le ciel, classé par couleur.
+
+        La silhouette globale dit « quelque chose est là » ; elle ne dit pas
+        QUOI. Le toit du village est gris pierre, la végétation verte, les
+        gardiens bruns : la couleur moyenne de chaque massif suffit à les
+        séparer, et un bâtiment vu de loin vaut mieux qu'une estime juste.
+        Rend une liste de (x_debut, x_fin, genre) en colonnes d'écran.
+        """
+        a = np.asarray(Image.open(self.derniere_capture).convert("RGB"), dtype=int)
+        ciel = a[0:100, 0:250]
+        r, v, b = ciel[:, :, 0], ciel[:, :, 1], ciel[:, :, 2]
+        masse = ~((b > r + 20) | ((r > 150) & (v > 150) & (b > 150)))
+        colonnes = masse.mean(axis=0) > 0.10
+        massifs, debut = [], None
+        for x, m in enumerate(list(colonnes) + [False]):
+            if m and debut is None:
+                debut = x
+            elif not m and debut is not None:
+                if x - debut >= 5:
+                    zone = masse[:, debut:x]
+                    rr = float(r[:, debut:x][zone].mean())
+                    vv = float(v[:, debut:x][zone].mean())
+                    bb = float(b[:, debut:x][zone].mean())
+                    if vv > rr + 12 and vv > bb + 12:
+                        genre = "vegetation"
+                    elif abs(rr - vv) < 28 and abs(vv - bb) < 28 and rr > 90:
+                        genre = "batiment"          # gris pierre
+                    else:
+                        genre = "creature"
+                    massifs.append((debut, x, genre))
+                debut = None
+        return massifs
+
     def personne_en_vue(self):
         """Une silhouette de taille humaine dans le ciel : son x, ou None.
 
-        Les gardiens remplissent l'écran (0,93), les arbres collent aux bords ;
-        un errant fait une colonne étroite quelque part au milieu. On prend la
-        plus longue suite de colonnes marquées : entre 6 et 80 pixels de large,
-        c'est quelqu'un.
+        Un errant à recruter est une colonne ÉTROITE près de l'horizon. Le
+        gardien d'Angarahn au contact, lui, fait 68 pixels de large et descend
+        du ciel jusqu'au bas de la vue : les 60 enrôlements ratés de la
+        campagne du 27 août le visaient tous, entre 125 et 141 en x, parce que
+        la fourchette allait alors jusqu'à 80. Deux tests indépendants
+        l'écartent désormais : la largeur, et la hauteur occupée.
         """
         a = np.asarray(Image.open(self.derniere_capture).convert("RGB"), dtype=int)
         ciel = a[0:110, 10:240]
@@ -244,9 +344,11 @@ class Joueur:
                     meilleure = (x - debut, debut)
                 debut = None
         largeur, x0 = meilleure
-        if 6 <= largeur <= 80:
-            return 10 + x0 + largeur // 2
-        return None
+        if not 6 <= largeur <= self.LARGEUR_ERRANT:
+            return None
+        if float(masse[:, x0:x0 + largeur].mean()) > 0.55:
+            return None                       # occupe tout le ciel : un colosse
+        return 10 + x0 + largeur // 2
 
     def enroler_en_vue(self, cible_x):
         """Tente d'enrôler la personne en vue. Vrai si l'équipe a grandi."""
@@ -269,7 +371,43 @@ class Joueur:
         apres = self.membres()
         self._noter(quoi="enrolement", cible=cible_x, fiche=fiche,
                     avant=avant, apres=apres)
+        # Un vote peut échouer sans erreur de visée : le livret veut que les
+        # caractères s'accordent, et un groupe désuni refuse la recrue. Mais
+        # trois refus d'affilée, c'est qu'on s'acharne sur du décor ou sur un
+        # monstre — on suspend, et on marche.
+        if apres > avant:
+            self.echecs_enrolement = 0
+        else:
+            self.echecs_enrolement += 1
+            if self.echecs_enrolement >= 3:
+                self.recruter_apres = self.n + 40
+                self.echecs_enrolement = 0
+                self._noter(quoi="recrutement suspendu", jusqu_a=self.recruter_apres)
         return apres > avant
+
+    def _tenter_enrolement(self):
+        """Un essai d'enrôlement, si c'est le moment et le lieu. Vrai s'il prend.
+
+        Une seule tentative par case : c'est ce qui manquait le 27 août, où le
+        marcheur a rejoué soixante fois le même clic sur le même gardien.
+        """
+        if not self.recruter or self.n < self.recruter_apres:
+            return False
+        if self.membres() >= 5 or (self.x, self.y) in self.tentes:
+            return False
+        if self.n - self._dernier_abord <= 8:
+            return False
+        if silhouette(self.derniere_capture) >= 0.25:
+            return False                      # l'écran n'est pas calme
+        vivants = [v for v in self.vies() if v > 0.05]
+        if not vivants or min(vivants) <= 0.6:
+            return False                      # on soigne avant de recruter
+        cible = self.personne_en_vue()
+        if cible is None:
+            return False
+        self.tentes.add((self.x, self.y))
+        self._dernier_abord = self.n
+        return self.enroler_en_vue(cible)
 
     def soigner(self, membre=0):
         """PREMIERS SOINS d'ARAMIR sur un médaillon. Un essai, sans garantie :
@@ -280,29 +418,68 @@ class Joueur:
         self.p.cliquer(16 + 64 * membre, 178); self.p.attendre(60)
         self.p.cliquer(160, 100, 2); self.p.attendre(20)      # referme au besoin
         self.observer()
-        self._noter(quoi="soins", membre=membre, vie=round(self.vie, 2))
+        self._noter(quoi="soins", membre=membre,
+                    vie=round(self.vies()[membre], 2))
 
-    def riposter(self, coups=8):
-        """F6 — la case ATTACK du premier personnage, au rythme de l'arme.
+    def _veiller_aux_blesses(self):
+        """Panser les blessés — une fois par blessure, pas une de plus.
+
+        Le livret est formel : un blessé retouché ne se soigne pas deux fois.
+        Sans mémoire, le pansement d'après-combat rejoue le même geste inutile
+        à chaque escarmouche et paie chaque fois ses 170 tics. On retient donc
+        le niveau auquel on a traité chacun, et on n'y revient que s'il a
+        rebaissé depuis. Un refus — groupe désuni, compétence trop faible — est
+        noté, pas réessayé.
+        """
+        for i, v in enumerate(self.vies()):
+            if not 0.05 < v < self.SEUIL_BLESSE:
+                continue
+            if v >= self.soignes.get(i, 1.01) - 0.02:
+                continue                       # déjà pansé à ce niveau-là
+            self.soignes[i] = v
+            self.soigner(i)
+
+    def riposter(self, coups=10):
+        """Les cases ATTACK de tous ceux qui tiennent debout, au rythme des armes.
 
         Le livret : la case change de couleur pendant l'attaque et il faut
         attendre qu'elle revienne pour refrapper. Quarante tics entre deux
-        coups suffisent. On s'arrête quand la vie ne baisse plus et que le
-        ciel s'est vidé — l'ennemi est mort ou parti.
+        coups suffisent.
+
+        On rompt à trois choses : ARAMIR sous 0,35 (`fuir()` prend le relais),
+        plus personne debout, ou DEUX tours sans coup reçu ni rien qui remue
+        devant — l'ennemi est alors mort ou parti. C'est cette dernière sortie
+        qui manquait : elle interrogeait `silhouette()` contre un seuil de
+        0,30, or mesurée sur le gardien d'Angarahn au contact elle ne vaut que
+        0,03. Le combat s'arrêtait donc TOUJOURS au premier tour, et le
+        journal du 27 août montre le groupe encaissant 0,77 puis 0,69, 0,51,
+        0,41, 0,31 en ne rendant qu'un seul coup à chaque fois.
+
+        Et l'on frappe avec les vivants, à leur rang réel : `membres()` rend un
+        COMPTE, si bien qu'ARAMIR tombé, c'est sa case vide qu'on martelait
+        pendant que BORMINA regardait.
         """
+        calme = 0
         for _ in range(coups):
-            avant = self.vie
-            for i in range(self.membres()):
-                self.p.toucher(attaque(i))
-                self.p.attendre(12)
+            avant = self.vitalite
+            for i, v in enumerate(self.vies()):
+                if v > 0.05:
+                    self.p.toucher(attaque(i))
+                    self.p.attendre(12)
             self.p.attendre(28)
-            self.observer()
-            self._noter(quoi="coup", vie=round(self.vie, 2))
+            obs = self.observer()
+            frappe = self.vitalite < avant - 0.005
+            remue = obs["d_vue"] > self.SEUIL_BRUIT
+            self._noter(quoi="coup", vies=[round(v, 2) for v in self.vies()],
+                        frappe=frappe, remue=round(obs["d_vue"], 1))
+            if self.membres() == 0:
+                break                          # plus personne debout
             if self.vie < 0.35:
                 break                          # un mort ne gagne pas le combat
-            if self.vie >= avant - 0.005 and silhouette(self.derniere_capture) < 0.30:
+            calme = 0 if (frappe or remue) else calme + 1
+            if calme >= self.CALME:
                 break
-        return self.vie
+        return self.vitalite
 
     def fuir(self):
         """Rompre le combat : demi-tour et trois pas de course.
@@ -344,23 +521,27 @@ class Joueur:
         self.observer()
         echecs = 0
         while self.n < budget:
-            vie_avant = self.vie
+            vitalite_avant = self.vitalite
             r = self.avancer()
 
-            # On nous frappe ? La barre a baissé : on rend les coups AVANT de
-            # continuer à marcher — fuir en tournant le dos a déjà tué.
-            if self.vie < vie_avant - 0.02:
-                self._noter(quoi="attaque subie", vie=round(self.vie, 2))
+            # On nous frappe ? Une barre a baissé — n'IMPORTE laquelle, pas
+            # seulement celle d'ARAMIR : on rend les coups AVANT de continuer
+            # à marcher, fuir en tournant le dos a déjà tué.
+            if self.vitalite < vitalite_avant - 0.02:
+                self._noter(quoi="attaque subie",
+                            vies=[round(v, 2) for v in self.vies()])
                 self.riposter()
-                if self.vie < 0.05:
+                # L'agonie, c'est quand plus PERSONNE ne tient debout. La
+                # campagne 2 s'est déclarée perdue sur la seule barre d'ARAMIR
+                # alors que BORMINA était encore à 0,51 : un groupe amputé
+                # n'est pas un groupe mort.
+                if self.membres() == 0:
                     return self._noter(quoi="AGONIE")
                 if self.vie < 0.40:
                     self.fuir()
                 # Le combat fini, on panse : un blessé qui repart sans soins
                 # meurt à l'escarmouche suivante — BORMINA l'a montré à 0,05.
-                for i, v in enumerate(self.vies()):
-                    if 0.05 < v < 0.5:
-                        self.soigner(i)
+                self._veiller_aux_blesses()
                 echecs = 0
                 continue
 
@@ -378,15 +559,29 @@ class Joueur:
                 echecs = 0
                 continue
             if genre == "menace":
-                # Un monstre n'est PAS un mur : il patrouille. Le noter comme
-                # mur empoisonnait la carte — la v3 a tourné en rond entre un
-                # faux mur et un vrai. On recule, on laisse passer la ronde,
-                # et on regarde à nouveau.
+                # Un monstre n'est PAS un mur : il patrouille — on recule, on
+                # laisse passer la ronde, on regarde à nouveau. MAIS une
+                # menace qui ne bouge pas au troisième passage n'est pas une
+                # ronde : c'est un obstacle mal classé, et il devient un mur.
+                # La v4 a répété trente-quatre fois la même reculade au même
+                # endroit ; ce refrain-là est désormais compté.
                 self._noter(quoi="menace", sil=round(silhouette(self.derniere_capture), 2))
+                cle = (self.x, self.y, self.cap, "menace")
+                self._refrains[cle] = self._refrains.get(cle, 0) + 1
+                if self._refrains[cle] >= 3:
+                    self.murs.add((self.x, self.y, self.cap))
+                    self._sans_objectif = self.n + 20
+                    self._noter(quoi="refrain", devient="mur")
+                    self.tourner_vers(self._candidates()[0])
+                    echecs = 0
+                    continue
                 self.reculer()
                 self.p.attendre(150)
-                self.observer()
-                if silhouette(self.derniere_capture) > self.SEUIL_MENACE:
+                o = self.observer()
+                # Toujours là après la reculade et l'attente ? Alors ce n'était
+                # pas une ronde. La silhouette seule ne suffit pas à le dire :
+                # le gardien au contact ne pèse que 0,03 dans le ciel.
+                if self._bloc_devant(o) or silhouette(self.derniere_capture) > self.SEUIL_MENACE:
                     self.tourner_vers(self._candidates()[0])
                 echecs = 0
                 continue
@@ -394,16 +589,15 @@ class Joueur:
             if r["bouge"]:
                 echecs = 0
                 self._noter(quoi="pas", d_vue=round(r["d_vue"], 1))
+                for x0, x1, genre in self.horizon():
+                    if genre == "batiment" and (self.x, self.y, self.cap) not in self._reperes_notes:
+                        self._reperes_notes.add((self.x, self.y, self.cap))
+                        self._noter(quoi="repere", genre=genre,
+                                    x_ecran=(x0 + x1) // 2, largeur=x1 - x0)
                 # On n'aborde que ce qui a une taille d'homme, l'écran calme
                 # et l'équipe entière : la campagne a déjà vu le marcheur
                 # tendre la main à un gardien à massue, et le payer.
-                if (self.recruter and self.membres() < 5
-                        and self.n - self._dernier_abord > 8
-                        and silhouette(self.derniere_capture) < 0.25
-                        and min(v for v in self.vies() if v > 0.05) > 0.6
-                        and self.personne_en_vue() is not None):
-                    self._dernier_abord = self.n
-                    self.enroler_en_vue(self.personne_en_vue())
+                self._tenter_enrolement()
                 # Le biais vers l'objectif se suspend quand il fait tourner
                 # en rond : une case foulée cinq fois n'a plus rien à donner.
                 if self.visites.get((self.x, self.y), 0) > 5 and self.n >= self._sans_objectif:

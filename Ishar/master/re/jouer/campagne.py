@@ -13,6 +13,11 @@ import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from pilote import Pilote, Joueur, ouverture, formation
+import cartemd
+
+ICI = os.path.dirname(os.path.abspath(__file__))
+CARTE_JSON = os.path.join(ICI, "carte.json")
+CARTE_MD = os.path.join(ICI, "CARTE.md")
 
 
 def campagne(travail, ecran=True):
@@ -28,7 +33,7 @@ def campagne(travail, ecran=True):
     try:
         ouverture(p)                          # l'intro, puis BORMINA
         formation(p)                          # BORMINA derrière ARAMIR
-        j = Joueur(p, travail)
+        j = Joueur(p, travail, carte=CARTE_JSON)
         j.recruter = False                    # la taverne d'abord
         j.observer()
         j._noter(quoi="phase", nom="vers le village",
@@ -49,6 +54,13 @@ def campagne(travail, ecran=True):
                      cases=len(j.visites), murs=len(j.murs))
         p.fermer()
         moissonner(travail)
+        # La carte s'enrichit de ce que CETTE campagne a payé pour apprendre.
+        journal = os.path.join(travail, "journal.jsonl")
+        if os.path.exists(journal):
+            carte = cartemd.charger(CARTE_JSON)
+            cartemd.verser(carte, journal)
+            json.dump(carte, open(CARTE_JSON, "w"), indent=1)
+            cartemd.rendre(carte, CARTE_MD)
 
 
 def moissonner(travail):
