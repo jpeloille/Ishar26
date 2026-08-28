@@ -32,11 +32,17 @@ from PIL import Image
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from boussole import direction, ORDRE
-from partie import (AVANCER, RECULER, TOURNER_G, TOURNER_D, PROLOGUE, TACTIQUE,
-                    action, attaque)
+from partie import (AVANCER, RECULER, TOURNER_G, TOURNER_D, PAS_G, PAS_D,
+                    PROLOGUE, TACTIQUE, action, attaque)
 from repere import silhouette
 
 PAS_MONDE = {"E": (1, 0), "S": (0, 1), "W": (-1, 0), "N": (0, -1)}
+
+# `dotnet run --project Ishar` veut la racine du dépôt. La déduire d'ici plutôt
+# que de l'attendre de l'appelant : le banc se lance depuis n'importe où, et un
+# « projet introuvable » ressemble trop à une partie qui refuse de démarrer.
+RACINE = os.path.dirname(os.path.dirname(os.path.dirname(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))))))
 
 
 class Pilote:
@@ -58,7 +64,7 @@ class Pilote:
         self.proc = subprocess.Popen(
             ["dotnet", "run", "--project", "Ishar", "--no-build", "--",
              "--frames", str(frames)],
-            env=env,
+            env=env, cwd=RACINE,
             stdout=open(os.path.join(travail, "sortie.txt"), "w"),
             stderr=open(os.path.join(travail, "erreur.txt"), "w"))
 
@@ -90,6 +96,24 @@ class Pilote:
         self._cmd(f"capture {chemin}")
         return chemin
 
+    def textes(self, chemin):
+        """Ce que le jeu a IMPRIMÉ depuis le dernier appel, ligne par ligne.
+
+        `op_B9` n'a pas de moteur de texte — chaque caractère est un sprite de
+        plus — mais la machine retient les chaînes qu'il compose (`Machine.Texts`).
+        Les lire ici, c'est lire les dialogues, les noms d'objets et les
+        libellés de menu SANS reconnaître un seul pixel de caractère. Le jeu
+        tient le curseur de son côté : deux appels ne rendent jamais deux fois
+        la même chaîne.
+        """
+        self._cmd(f"textes {chemin}")
+        try:
+            lignes = open(chemin, encoding="utf-8", errors="replace").read().splitlines()
+        except FileNotFoundError:
+            return []
+        return [l.replace("\\r", "\r").replace("\\n", "\n").replace("\\\\", "\\")
+                for l in lignes]
+
     def fermer(self):
         try:
             self.ordres.write("fin\n")
@@ -114,8 +138,10 @@ class Joueur:
     # à 49 (un mur qui se rapproche, lignes 0..125). Un monstre qui s'anime
     # devant nous ne touche que 27 % des colonnes, toujours les mêmes
     # (96..163), pour une moyenne de 5. L'ancien seuil sur la moyenne (3,0)
-    # prenait l'un pour l'autre : un tiers des « pas » du journal étaient le
-    # gardien d'Angarahn en train de lever sa masse.
+    # prenait l'un pour l'autre. Reclassement des 100 « pas » du journal :
+    # 95 étaient de vrais pas, 5 le gardien d'Angarahn levant sa masse — et
+    # aucun vrai pas n'est perdu au passage. Cinq suffisent : une position
+    # tenue par estime ne se rattrape jamais d'un pas inventé.
     SEUIL_LARGEUR = 0.90  # au-delà, le monde entier a bougé : c'est un pas
     SEUIL_BLOC = 0.60     # en deçà, le changement est LOCAL : quelqu'un devant
     SEUIL_BRUIT = 1.0     # en dessous, rien n'a changé du tout
@@ -158,6 +184,9 @@ class Joueur:
         self._sans_objectif = 0               # le biais de cap, suspendu jusqu'à n
         self._refrains = {}                   # (x, y, cap, quoi) -> combien de fois
         self._reperes_notes = set()           # (x, y, cap) déjà signalés
+        self._bat_vu = None                   # (n, centre, largeur) du dernier bâtiment
+        self._vises = set()                   # cases d'où l'on a déjà réaligné la vue
+        self._facades = {}                    # (x, y, cap) -> côtés déjà longés
 
     # -- l'observation ------------------------------------------------------
 
@@ -195,7 +224,7 @@ class Joueur:
 
         if avant[0] is None:
             return dict(d_vue=0.0, d_bandeau=0.0, noir=False,
-                        col=0.0, lig=0.0, boite=None)
+                        col=0.0, lig=0.0, col_bandeau=0.0, boite=None)
 
         ecart = np.abs(self._vue - avant[0])
         # Le masque des pixels VRAIMENT changés (au-delà du tramage), et son
@@ -204,11 +233,16 @@ class Joueur:
         masque = ecart.max(axis=2) > 10
         colonnes, lignes = masque.any(axis=0), masque.any(axis=1)
         xs, ys = np.where(colonnes)[0], np.where(lignes)[0]
+        ecart_b = np.abs(self._bandeau - avant[1])
         return dict(
             d_vue=float(ecart.mean()),
-            d_bandeau=float(np.abs(self._bandeau - avant[1]).mean()),
+            d_bandeau=float(ecart_b.mean()),
             noir=float(self._vue.mean()) < self.SEUIL_NOIR,
             col=float(colonnes.mean()), lig=float(lignes.mean()),
+            # La même géométrie que pour les pas, appliquée au bandeau : une
+            # entrée le redessine d'un bord à l'autre, un portrait qui bascule
+            # (le crâne d'un mort) n'en touche que sa colonne.
+            col_bandeau=float((ecart_b.max(axis=2) > 10).any(axis=0).mean()),
             boite=[int(xs[0]), int(xs[-1]), int(ys[0]), int(ys[-1])] if len(xs) else None)
 
     # -- les gestes ---------------------------------------------------------
@@ -223,12 +257,14 @@ class Joueur:
         if self.cap != cap:                   # la boussole fait foi, pas le plan
             self._noter(quoi="tour rate", voulu=cap)
 
-    def _pas_de(self, touche, sens):
+    def _pas_de(self, touche, sens, vers=None):
         """Un pas vérifié : la touche, l'attente, et ce que l'écran en dit.
 
         Un pas redessine le sol d'un bord à l'autre de la vue ; une silhouette
         qui s'anime ne noircit qu'une bande de colonnes, toujours la même.
         C'est la LARGEUR du changement qui tranche, jamais sa moyenne.
+        `vers` est le cap du DÉPLACEMENT quand il diffère du regard : un pas
+        latéral marche de côté sans tourner la tête.
         """
         self.p.toucher(touche)
         self.p.attendre(self.ATTENTE)
@@ -236,7 +272,7 @@ class Joueur:
         obs["bouge"] = (obs["col"] > self.SEUIL_LARGEUR
                         and obs["d_vue"] > self.SEUIL_BRUIT)
         if obs["bouge"] and obs["d_bandeau"] <= self.SEUIL_EVENEMENT and not obs["noir"]:
-            dx, dy = PAS_MONDE[self.cap]
+            dx, dy = PAS_MONDE[vers or self.cap]
             self.x, self.y = self.x + sens * dx, self.y + sens * dy
             self.visites[(self.x, self.y)] = self.visites.get((self.x, self.y), 0) + 1
         return obs
@@ -247,11 +283,30 @@ class Joueur:
     def reculer(self):
         return self._pas_de(RECULER, -1)
 
+    def pas_lateral(self, cote):
+        """Un pas de côté, cap inchangé : la case voisine à gauche ou à droite.
+
+        Les touches 4 et 6 du pavé, relevées par paires dans `partie.py` mais
+        jamais employées jusqu'ici. Le côté suit le pavé — 4 à gauche, 6 à
+        droite ; si le jeu les inverse, la façade se longe quand même, dans
+        l'autre sens, et l'estime seule s'en ressentira.
+        """
+        i = ORDRE.index(self.cap)
+        if cote == "G":
+            return self._pas_de(PAS_G, +1, ORDRE[(i - 1) % 4])
+        return self._pas_de(PAS_D, +1, ORDRE[(i + 1) % 4])
+
     def _classer(self, obs):
         """Ce que l'écran vient de dire — dans l'ordre où ça presse."""
         if obs["noir"]:
             return "mort"
         if obs["d_bandeau"] > self.SEUIL_EVENEMENT:
+            # La campagne du 27 août s'est crue ENTRÉE sur la mort d'ARAMIR :
+            # son portrait devenu crâne pesait 13,9 au bandeau, autant qu'une
+            # porte. Mais un portrait ne bascule que sa colonne — une entrée,
+            # un dialogue, redessinent le bandeau d'un bord à l'autre.
+            if obs.get("col_bandeau", 1.0) < 0.60:
+                return "perte"
             # Un dialogue est une boîte NOIRE à texte clair posée sur le
             # bandeau ; un intérieur redessine le bandeau, il ne l'éteint pas.
             sombre = float((self._bandeau.sum(axis=2) < 120).mean())
@@ -320,35 +375,75 @@ class Joueur:
                 debut = None
         return massifs
 
-    def personne_en_vue(self):
-        """Une silhouette de taille humaine dans le ciel : son x, ou None.
+    CENTRE_VUE = 125    # la colonne où regarde le groupe, sur les 250 de la vue
 
-        Un errant à recruter est une colonne ÉTROITE près de l'horizon. Le
-        gardien d'Angarahn au contact, lui, fait 68 pixels de large et descend
-        du ciel jusqu'au bas de la vue : les 60 enrôlements ratés de la
-        campagne du 27 août le visaient tous, entre 125 et 141 en x, parce que
-        la fourchette allait alors jusqu'à 80. Deux tests indépendants
-        l'écartent désormais : la largeur, et la hauteur occupée.
+    def batiment_en_vue(self):
+        """Le bâtiment le plus proche dans le ciel : (centre, largeur), ou None.
+
+        Le plus LARGE est le plus proche — c'est lui qu'on peut atteindre
+        avant que l'estime ne dérive, et sa porte qu'on ira chercher.
         """
-        a = np.asarray(Image.open(self.derniere_capture).convert("RGB"), dtype=int)
-        ciel = a[0:110, 10:240]
-        r, v, b = ciel[:, :, 0], ciel[:, :, 1], ciel[:, :, 2]
-        masse = ~((b > r + 20) | ((r > 150) & (v > 150) & (b > 150)))
-        colonnes = masse.mean(axis=0) > 0.22
-        meilleure, debut = (0, 0), None
-        for x, m in enumerate(list(colonnes) + [False]):
-            if m and debut is None:
-                debut = x
-            elif not m and debut is not None:
-                if x - debut > meilleure[0]:
-                    meilleure = (x - debut, debut)
-                debut = None
-        largeur, x0 = meilleure
-        if not 6 <= largeur <= self.LARGEUR_ERRANT:
+        bats = [(x0, x1) for x0, x1, g in self.horizon() if g == "batiment"]
+        if not bats:
             return None
-        if float(masse[:, x0:x0 + largeur].mean()) > 0.55:
-            return None                       # occupe tout le ciel : un colosse
-        return 10 + x0 + largeur // 2
+        x0, x1 = max(bats, key=lambda b: b[1] - b[0])
+        return ((x0 + x1) // 2, x1 - x0)
+
+    def chercher_porte(self, cote, essais=5):
+        """La main sur la façade : un pas de côté, un essai d'entrer, et ainsi
+        de suite le long du mur.
+
+        La porte ne se voit pas dans le ciel — elle se trouve au toucher,
+        comme l'ouverture d'une haie, mais on la CHERCHE au lieu de tourner le
+        dos au bâtiment qu'on est venu voir. Rend « entree », « marche » (une
+        case libre : ruelle ou porche traversé), « mort », ou None si la
+        façade s'est finie sans porte.
+        """
+        self._noter(quoi="porte cherchee", cote=cote)
+        for _ in range(essais):
+            if not self.pas_lateral(cote)["bouge"]:
+                return None                   # l'angle du bâtiment, ou un mur
+            r = self.avancer()
+            genre = self._classer(r)
+            if genre == "mort":
+                return "mort"
+            if genre == "interieur":
+                self._noter(quoi="porte", cote=cote)
+                return "entree"
+            if r["bouge"]:
+                return "marche"
+        return None
+
+    def personne_en_vue(self):
+        """Un errant abordable dans le ciel : son x d'écran, ou None.
+
+        Trois relevés tranchent, et `horizon()` les rend déjà tels quels :
+
+            BORMINA à trois pas    x=115..146    31 px   « creature »
+            le gardien d'Angarahn  x=107..167    60 px   « creature »
+            l'arbre du bord gauche x=  0..101   101 px   « vegetation »
+
+        L'ancienne règle prenait la bande la PLUS LARGE du ciel : c'était donc
+        toujours l'arbre, et jamais l'errante. Les soixante enrôlements de la
+        campagne du 27 août visaient le décor ou le gardien, aucun une recrue.
+        On choisit désormais, parmi les massifs de chair, celui qui a la taille
+        d'un homme et se tient le plus près du centre de la vue — la végétation
+        s'écarte par la couleur, le colosse par la largeur, et les deux tests
+        sont indépendants.
+
+        Sa limite, mesurée elle aussi : à sept pas, l'errante ne fait plus que
+        dix pixels et sa couleur se noie dans l'herbe ; `horizon()` la classe
+        alors « vegetation » et on ne la voit pas. On ne recrute donc qu'à
+        portée de marche — ce que fait déjà `ouverture()`, qui avance de trois
+        pas avant de tendre la main.
+        """
+        candidats = [(x0, x1) for x0, x1, genre in self.horizon()
+                     if genre == "creature" and 8 <= x1 - x0 <= self.LARGEUR_ERRANT]
+        if not candidats:
+            return None
+        x0, x1 = min(candidats,
+                     key=lambda b: abs((b[0] + b[1]) // 2 - self.CENTRE_VUE))
+        return (x0 + x1) // 2
 
     def enroler_en_vue(self, cible_x):
         """Tente d'enrôler la personne en vue. Vrai si l'équipe a grandi."""
@@ -434,10 +529,30 @@ class Joueur:
         for i, v in enumerate(self.vies()):
             if not 0.05 < v < self.SEUIL_BLESSE:
                 continue
-            if v >= self.soignes.get(i, 1.01) - 0.02:
+            if v >= self.soignes.get(i, 1.01) - 0.05:
                 continue                       # déjà pansé à ce niveau-là
-            self.soignes[i] = v
             self.soigner(i)
+            # On retient le niveau APRÈS le geste, pas avant. Soin réussi
+            # (0,45 -> 0,80), une blessure ultérieure à 0,55 est une blessure
+            # NEUVE et se panse ; soin refusé (le niveau ne bouge pas), on ne
+            # revient qu'après une vraie rechute. Retenir le niveau d'avant
+            # aurait interdit tout second pansement de la partie.
+            self.soignes[i] = self.vies()[i]
+
+    def parler(self):
+        """Faire avancer un échange d'une page, et regarder ce qui s'affiche.
+
+        Les dialogues d'Ishar se déroulent page à page. Sans geste pour tourner
+        la page, on ne lit que la PREMIÈRE ligne de ce qu'un PNJ a à dire — et
+        le longplay montre que c'est la dernière qui porte la route du village
+        (`DEFAUTS.md`, sources extérieures). Le clic gauche au centre de la vue
+        est le geste du livret ; le droit referme, et on ne s'en sert pas ici.
+        """
+        self.p.cliquer(self.CENTRE_VUE + 35, 100)
+        self.p.attendre(60)
+        obs = self.observer()
+        self._noter(quoi="page", d_bandeau=round(obs["d_bandeau"], 1))
+        return obs
 
     def riposter(self, coups=10):
         """Les cases ATTACK de tous ceux qui tiennent debout, au rythme des armes.
@@ -469,7 +584,12 @@ class Joueur:
             self.p.attendre(28)
             obs = self.observer()
             frappe = self.vitalite < avant - 0.005
-            remue = obs["d_vue"] > self.SEUIL_BRUIT
+            # « Quelque chose remue devant » se lit sur la BANDE de colonnes,
+            # pas sur la moyenne : relevé sur les six tours du combat de la
+            # campagne 2, l'ennemi vivant tient col=0,27 tour après tour.
+            # La moyenne seule prendrait n'importe quel scintillement pour
+            # l'adversaire et ferait frapper dix tours contre un cadavre.
+            remue = self._bloc_devant(obs)
             self._noter(quoi="coup", vies=[round(v, 2) for v in self.vies()],
                         frappe=frappe, remue=round(obs["d_vue"], 1))
             if self.membres() == 0:
@@ -510,13 +630,21 @@ class Joueur:
                     caps.index(cap))
         return sorted(caps, key=cout)
 
-    def explorer(self, budget=80, objectif=None):
+    def explorer(self, budget=80, objectif=None, rendre_sur=frozenset()):
         """Marche jusqu'à un intérieur, la mort, ou le budget.
 
         `objectif` est un cap préféré : dès qu'un pas a réussi, le marcheur
         s'y remet si rien ne l'en a encore empêché ICI. Contre une haie, cela
         donne la main sur le mur : un pas de côté, un nouvel essai vers le
         but, et ainsi de suite jusqu'à l'ouverture.
+
+        `rendre_sur` est l'ensemble des événements sur lesquels on RETOURNE au
+        lieu de poursuivre — « mur », « repere », « dialogue », « menace »,
+        « encercle », « enrolement », « attaque subie », « perte ». Sans lui le
+        marcheur ne rend la main qu'à quatre endroits (MORT, AGONIE, ENTREE,
+        budget) : quiconque décide au-dessus de lui déciderait une fois, puis
+        n'entendrait plus parler du jeu pendant tout le budget. Vide, ce
+        paramètre ne change rien — c'est le marcheur d'avant, au caractère près.
         """
         self.observer()
         echecs = 0
@@ -528,8 +656,8 @@ class Joueur:
             # seulement celle d'ARAMIR : on rend les coups AVANT de continuer
             # à marcher, fuir en tournant le dos a déjà tué.
             if self.vitalite < vitalite_avant - 0.02:
-                self._noter(quoi="attaque subie",
-                            vies=[round(v, 2) for v in self.vies()])
+                e = self._noter(quoi="attaque subie",
+                                vies=[round(v, 2) for v in self.vies()])
                 self.riposter()
                 # L'agonie, c'est quand plus PERSONNE ne tient debout. La
                 # campagne 2 s'est déclarée perdue sur la seule barre d'ARAMIR
@@ -543,18 +671,41 @@ class Joueur:
                 # meurt à l'escarmouche suivante — BORMINA l'a montré à 0,05.
                 self._veiller_aux_blesses()
                 echecs = 0
+                if "attaque subie" in rendre_sur:
+                    return e
                 continue
 
             genre = self._classer(r)
             if genre == "mort":
                 return self._noter(quoi="MORT")
+            if genre == "perte":
+                # Un portrait a basculé : quelqu'un est tombé. On riposte, et
+                # la règle des 40 % décide ensuite — comme pour un coup reçu.
+                e = self._noter(quoi="perte", vies=[round(v, 2) for v in self.vies()])
+                if self.membres() == 0:
+                    return self._noter(quoi="AGONIE")
+                self.riposter()
+                if self.membres() == 0:
+                    return self._noter(quoi="AGONIE")
+                if self.vie < 0.40:
+                    self.fuir()
+                self._veiller_aux_blesses()
+                echecs = 0
+                if "perte" in rendre_sur:
+                    return e
+                continue
             if genre == "interieur":
                 return self._noter(quoi="ENTREE", d_vue=round(r["d_vue"], 1),
                                    d_bandeau=round(r["d_bandeau"], 1))
             if genre == "dialogue":
-                # On lit, on laisse le texte s'effacer, on reprend.
+                # Qui lit les échanges doit les voir : on rend la main avec la
+                # boîte ENCORE À L'ÉCRAN. Attendre 200 tics d'abord, c'était
+                # faire décider sur une vue déjà vide — et c'est justement
+                # dans ces lignes-là qu'un PNJ donne la route du village.
+                if "dialogue" in rendre_sur:
+                    return self._noter(quoi="dialogue")
                 self._noter(quoi="dialogue")
-                self.p.attendre(200)
+                self.p.attendre(200)          # sans lecteur, on laisse passer
                 self.observer()
                 echecs = 0
                 continue
@@ -565,15 +716,17 @@ class Joueur:
                 # ronde : c'est un obstacle mal classé, et il devient un mur.
                 # La v4 a répété trente-quatre fois la même reculade au même
                 # endroit ; ce refrain-là est désormais compté.
-                self._noter(quoi="menace", sil=round(silhouette(self.derniere_capture), 2))
+                e = self._noter(quoi="menace", sil=round(silhouette(self.derniere_capture), 2))
                 cle = (self.x, self.y, self.cap, "menace")
                 self._refrains[cle] = self._refrains.get(cle, 0) + 1
                 if self._refrains[cle] >= 3:
                     self.murs.add((self.x, self.y, self.cap))
                     self._sans_objectif = self.n + 20
-                    self._noter(quoi="refrain", devient="mur")
+                    e = self._noter(quoi="refrain", devient="mur")
                     self.tourner_vers(self._candidates()[0])
                     echecs = 0
+                    if "menace" in rendre_sur:
+                        return e
                     continue
                 self.reculer()
                 self.p.attendre(150)
@@ -584,20 +737,39 @@ class Joueur:
                 if self._bloc_devant(o) or silhouette(self.derniere_capture) > self.SEUIL_MENACE:
                     self.tourner_vers(self._candidates()[0])
                 echecs = 0
+                if "menace" in rendre_sur:
+                    return e
                 continue
 
             if r["bouge"]:
                 echecs = 0
                 self._noter(quoi="pas", d_vue=round(r["d_vue"], 1))
-                for x0, x1, genre in self.horizon():
-                    if genre == "batiment" and (self.x, self.y, self.cap) not in self._reperes_notes:
+                bat = self.batiment_en_vue()
+                if bat:
+                    centre, largeur = bat
+                    self._bat_vu = (self.n, centre, largeur)
+                    if (self.x, self.y, self.cap) not in self._reperes_notes:
                         self._reperes_notes.add((self.x, self.y, self.cap))
-                        self._noter(quoi="repere", genre=genre,
-                                    x_ecran=(x0 + x1) // 2, largeur=x1 - x0)
+                        e = self._noter(quoi="repere", genre="batiment",
+                                        x_ecran=centre, largeur=largeur)
+                        if "repere" in rendre_sur:
+                            return e
+                    # Un bâtiment vu devient le but : le biais de cap se tait
+                    # tant qu'il est en vue. La campagne du 27 août l'a noté
+                    # quatorze fois sans jamais marcher dessus. Et s'il déborde
+                    # franchement de l'axe, un pas de côté le recentre — pas un
+                    # quart de tour, qui le jetterait hors du champ.
+                    self._sans_objectif = max(self._sans_objectif, self.n + 3)
+                    if largeur >= 25 and (self.x, self.y) not in self._vises:
+                        if centre < 85 or centre > 165:
+                            self._vises.add((self.x, self.y))
+                            self.pas_lateral("G" if centre < 85 else "D")
+                            continue
                 # On n'aborde que ce qui a une taille d'homme, l'écran calme
                 # et l'équipe entière : la campagne a déjà vu le marcheur
                 # tendre la main à un gardien à massue, et le payer.
-                self._tenter_enrolement()
+                if self._tenter_enrolement() and "enrolement" in rendre_sur:
+                    return self._noter(quoi="recrue", membres=self.membres())
                 # Le biais vers l'objectif se suspend quand il fait tourner
                 # en rond : une case foulée cinq fois n'a plus rien à donner.
                 if self.visites.get((self.x, self.y), 0) > 5 and self.n >= self._sans_objectif:
@@ -615,18 +787,53 @@ class Joueur:
             if echecs < self.ESSAIS:
                 continue
 
-            # Un mur. On le note pour ne plus y revenir, et on tourne.
             echecs = 0
+            # Un bâtiment était en vue il y a peu ? Alors ce « mur » est sa
+            # FAÇADE, et la porte se cherche en la longeant — jamais en lui
+            # tournant le dos.
+            if self._bat_vu and self.n - self._bat_vu[0] <= 10:
+                _, centre, _ = self._bat_vu
+                self._bat_vu = None
+                # Une façade par côté, pas une de plus : la campagne 7 a longé
+                # deux fois la même, du même côté, et payé deux fois le même
+                # couloir vide. Au second passage on part de l'autre main ; les
+                # deux mains jouées, c'est un mur comme un autre.
+                cle = (self.x, self.y, self.cap)
+                prefere = "G" if centre < self.CENTRE_VUE else "D"
+                cotes = [c for c in (prefere, "D" if prefere == "G" else "G")
+                         if c not in self._facades.get(cle, set())]
+                if cotes:
+                    self._facades.setdefault(cle, set()).add(cotes[0])
+                    porte = self.chercher_porte(cotes[0])
+                    if porte == "mort":
+                        return self._noter(quoi="MORT")
+                    if porte == "entree":
+                        return self._noter(quoi="ENTREE", par="porte")
+                    if porte == "marche":
+                        continue
+                # None : la façade est finie et l'« avancer » du bout vient
+                # d'échouer ICI — le mur se note à la case où l'on se tient.
+            # Un mur. On le note pour ne plus y revenir, et on tourne.
             self.murs.add((self.x, self.y, self.cap))
             prochain = self._candidates()[0]
             if (self.x, self.y, prochain) in self.murs:
                 # Bloqué des quatre côtés : une haie ne se referme pas derrière
                 # soi, ces « murs »-là sont des monstres. On se bat, et on
                 # oublie les murs d'ici — ils bougent.
-                self._noter(quoi="encercle")
+                e = self._noter(quoi="encercle")
                 self.riposter()
                 self.murs = {m for m in self.murs if (m[0], m[1]) != (self.x, self.y)}
+                if "encercle" in rendre_sur:
+                    return e
                 continue
+            # Quand quelqu'un décide au-dessus de nous, le choix de la
+            # NOUVELLE DIRECTION lui revient : on rend la main sans avoir
+            # tourné. `_candidates()` reste le meilleur choix aveugle — la
+            # case la moins foulée, à droite d'abord — mais il ne sait ni ce
+            # qu'il y a dans le ciel ni ce qu'un PNJ vient de dire. Tourner
+            # d'abord, c'était présenter à l'esprit une vue déjà choisie.
+            if "mur" in rendre_sur:
+                return self._noter(quoi="mur", candidat=prochain)
             self._noter(quoi="mur", puis=prochain)
             self.tourner_vers(prochain)
         return self._noter(quoi="budget")

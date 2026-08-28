@@ -1,0 +1,25 @@
+{
+ "classes": [],
+ "comptes": {
+  "GEL": 0,
+  "TAS SATURE": 0,
+  "POINTEUR PENDU": 0,
+  "MAILLON ABERRANT": 0,
+  "CHAINE ABIMEE": 0,
+  "RESERVOIR A SEC": 0
+ },
+ "jalons": {
+  "ENTREE": 0,
+  "MORT": 0,
+  "AGONIE": 0,
+  "dialogue": 0,
+  "menace": 11,
+  "encercle": 0,
+  "attaque subie": 0,
+  "mur": 13
+ },
+ "cases": 134,
+ "murs": 65,
+ "membres": 2,
+ "verdict": "budget"
+}

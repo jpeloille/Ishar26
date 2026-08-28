@@ -5011,6 +5011,10 @@ public sealed class Machine
 
                 text = $"op_{op:X2} {(op == 0x77 ? "lit" : "ecrit")} {fait}/{n} o en {addr:X5}"
                        + (mots ? " (mots retournes)" : "");
+                if (Environment.GetEnvironmentVariable("ISHAR_FICHIERS") == "1")
+                    System.Console.Error.WriteLine(
+                        $"FICHIER tic {Tick} : op_{op:X2} {(op == 0x77 ? "lit" : "ecrit")} "
+                        + $"{fait}/{n} o en {addr:X5}");
                 return p;
             }
 

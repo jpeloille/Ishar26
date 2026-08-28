@@ -51,6 +51,140 @@ dotnet run -- --frames 60               # sortie après 60 images (test, CI)
 dotnet run -- --demo                    # l'ancien template SDL (carré rebondissant)
 ```
 
+## Jouer, et s'en servir comme banc d'essai
+
+Une partie jouée traverse en une heure ce qu'aucune mesure ne traverse en vingt
+mille tics : trois pannes majeures sont sorties d'une seule (`master/re/PLAN.md`,
+§0 bis). Le dossier `master/re/jouer/` en fait un instrument.
+
+### Le canal de pilotage
+
+`ISHAR_PILOTE=<rép>` ouvre deux tubes nommés — le jeu lit ses ordres dans
+`<rép>/ordres` et répond dans `<rép>/etat`, **une ligne par ordre**, sans course :
+
+```
+touche 0x38 [modificateurs] [delai]   enfoncée deux tics
+attends N                             N tics plus tard
+souris x y [bouton]                   le curseur posé, enfoncé, relâché
+capture /chemin.ppm                   la planche écrite
+textes /chemin.txt                    ce que le jeu a IMPRIMÉ depuis le dernier appel
+fin                                   le jeu s'arrête
+```
+
+`textes` mérite un mot : le moteur n'a pas de moteur de texte — chaque caractère
+est un sprite de plus (`op_B9`, `IMG:2B93`) — mais la machine retient les
+chaînes qu'il compose. Les lire, c'est lire les dialogues, les fiches et les
+menus **sans reconnaître un seul pixel de caractère** : `1 - ENGLISH`,
+`PREMIERS SOINS`, `VOTE DE L'EQUIPE :`, `EQUIPIER ADMIS`.
+
+Contrairement à `ISHAR_AUTOKEY` et `ISHAR_CLICS`, qui figent la séquence au
+lancement, chaque décision se prend ici sur ce que l'écran vient de montrer.
+
+### Le joueur
+
+Tout se lance **depuis la racine du dépôt**, et rien n'a besoin d'être installé
+pour les deux premières formes :
+
+```bash
+dotnet build                                          # après toute retouche du C#
+python3 Ishar/master/re/jouer/banc.py                 # mesurer : code 0 ou 1
+python3 Ishar/master/re/jouer/campagne.py /tmp/partie # jouer, fenêtre ouverte
+ISHAR_ESPRIT=1 python3 Ishar/master/re/jouer/campagne.py /tmp/partie   # jouer, piloté
+```
+
+`dotnet build` n'est pas décoratif : le pilote lance `dotnet run --no-build`
+(`jouer/pilote.py`), donc un binaire périmé rejouerait l'ancienne version **sans
+le dire**. Le reste se débrouille seul — le répertoire de travail se crée, et la
+racine du dépôt se déduit du chemin du module, pas du répertoire courant.
+
+Deux couches, et c'est délibéré :
+
+- **les réflexes** (`pilote.py`) — la boussole, les cinq barres LIFE, la
+  géométrie du pas, la mémoire des murs, la fuite sous 40 %, la file indienne.
+  Chaque seuil est tiré d'un relevé au pixel, pas d'une intuition ; ils sont
+  documentés dans le fichier et dans `jouer/DEFAUTS.md` ;
+- **l'esprit** (`esprit.py`, `ISHAR_ESPRIT=1`) — Claude regarde la vue et le
+  texte du jeu et choisit le prochain **objectif**, jamais le prochain pas. Une
+  vingtaine à une quarantaine de décisions par campagne, aux points où le
+  marcheur rend la main (`explorer(rendre_sur=...)`). Sans clé, la campagne suit
+  les objectifs écrits et rien ne casse — mais `ISHAR_ESPRIT=1` sans clé
+  s'arrête **avant** d'allumer le jeu plutôt que deux minutes plus tard.
+
+Un appel raté ne coûte pas la campagne : l'esprit se replie sur « marcher S »
+et le note. Mais **trois d'affilée rompent la partie** sur `ESPRIT MUET`, à
+l'écran et au journal — ce n'est alors plus une coupure réseau, c'est la chaîne
+qui est cassée, et une campagne qui se replie à chaque tour joue les objectifs
+écrits sous un costume. Le premier essai réel l'a payé (`jouer/DEFAUTS.md`).
+
+Ce qu'il faut pour l'esprit, et les deux pièges qui coûtent une demi-heure :
+
+```bash
+pip install --user --break-system-packages 'anthropic>=1'
+export ANTHROPIC_API_KEY=...        # console.anthropic.com
+```
+
+- Les distributions récentes marquent leur Python « géré par le système »
+  (PEP 668) : un `pip install` nu est **refusé**. D'où `--user`, qui est déjà
+  d'où vient `numpy` sur cette machine.
+- **Ne pas prendre `apt install python3-anthropic`** : il en est encore au
+  majeur **0.79**, quand `esprit.py` emploie l'API actuelle (`output_config`,
+  `thinking={"type": "adaptive"}`, le repli côté serveur). Le paquet a l'air
+  juste et échoue obscurément.
+- Attention aussi : `ant` n'est pas la CLI Anthropic ici, c'est **Apache Ant**.
+
+Les variables qui comptent au lancement :
+
+| variable | effet |
+|---|---|
+| `ISHAR_ECRAN=0` | jouer sans fenêtre (pilotes SDL muets) — `1` par défaut |
+| `ISHAR_ESPRIT=1` | l'esprit prend la conduite au lieu des objectifs écrits |
+| `ISHAR_ESPRIT_TOURS` | nombre maximal de décisions (40) |
+| `ISHAR_ESPRIT_MODELE` | `claude-opus-5` par défaut |
+| `ISHAR_ESPRIT_EFFORT` | `medium` par défaut |
+| `ISHAR_TAS=0` | rejoue la panne du §AO — le contrôle positif du banc |
+| `ISHAR_TAS=1` | la liste libre seule, sans le compactage de la zone des tâches |
+
+Ce qu'une campagne laisse derrière elle, dans son répertoire de travail :
+`journal.jsonl` (une ligne par événement, dont chaque `decision` avec son
+`pourquoi`), les captures `pas*.ppm`, `sortie.txt` / `erreur.txt`, et
+`anomalies.txt` si la machine a crié.
+
+`jouer/CARTE.md` et `jouer/carte.json` sont la mémoire des expéditions : le
+monde ne change pas d'une graine à l'autre, et payer deux fois le même mur est
+la seule chose qu'un joueur outillé n'a pas le droit de faire.
+
+### Le banc de non-régression
+
+```bash
+python3 Ishar/master/re/jouer/banc.py
+# -> banc : 0 anomalie nouvelle sur 7 classes suivies
+#           134 cases, 65 murs, 2 membre(s), verdict=budget
+```
+
+Rejoue la **même** partie — graine 4660, pilotes SDL muets, objectifs écrits,
+carte de départ gelée — et compare ce que la machine a crié à
+`jouer/banc/reference.json` : `GEL`, `TAS SATURE`, `POINTEUR PENDU`,
+`MAILLON ABERRANT`, `CHAINE ABIMEE`, `RESERVOIR A SEC`, rapport d'arrêt. Code de
+retour 0 si aucune classe nouvelle, 1 sinon — utilisable en CI, comme le test
+d'or du codec. `--refaire-reference` la réécrit ; c'est un geste délibéré.
+
+Le verdict porte sur l'**ensemble des classes**, jamais sur leurs comptes : le
+§0 bis relève une passe sur onze qui s'écarte au chiffre près sans cause connue,
+et un banc qui crierait au loup une fois sur dix serait un banc qu'on apprend à
+ignorer. Les comptes sont imprimés, pas jugés.
+
+Le contrôle qui le rend crédible est qu'il sache échouer :
+
+```bash
+ISHAR_TAS=0 python3 Ishar/master/re/jouer/banc.py
+# -> banc : 1 ANOMALIE(S) NOUVELLE(S) : + TAS SATURE   (code 1)
+```
+
+`ISHAR_TAS=0` rend l'allocateur de contextes à son avancement pur et rejoue la
+panne du §AO. La partie se dégrade au passage — 37 cases au lieu de 134,
+81 menaces au lieu de 11 : la chaîne d'affichage corrompue fait voir des
+silhouettes partout.
+
 ## Test d'or du codec `.IO`
 
 ```bash

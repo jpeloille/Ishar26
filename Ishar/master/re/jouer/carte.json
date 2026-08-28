@@ -1,6 +1,6 @@
 {
  "visites": {
-  "1,0": 6,
+  "1,0": 12,
   "1,1": 3,
   "0,1": 1,
   "-1,1": 1,
@@ -12,75 +12,75 @@
   "-1,7": 1,
   "-1,8": 1,
   "-1,9": 1,
-  "-1,10": 1,
-  "-1,11": 1,
-  "-1,12": 1,
-  "-1,13": 1,
-  "-1,14": 1,
-  "-1,15": 1,
-  "-1,16": 1,
-  "-1,17": 1,
-  "-1,18": 1,
-  "-1,19": 1,
-  "-1,20": 1,
-  "-1,21": 1,
-  "-1,22": 1,
-  "-1,23": 1,
-  "-1,24": 1,
-  "-1,25": 1,
-  "-1,26": 1,
-  "-1,27": 1,
-  "-1,28": 1,
-  "-1,29": 3,
-  "2,0": 3,
-  "3,0": 3,
-  "4,0": 3,
-  "5,0": 3,
-  "6,0": 3,
-  "7,0": 4,
-  "8,0": 4,
-  "9,0": 4,
-  "10,0": 4,
-  "11,0": 4,
-  "12,0": 3,
-  "13,0": 2,
-  "14,0": 2,
-  "15,0": 2,
-  "16,0": 2,
-  "16,1": 2,
-  "16,2": 2,
-  "16,3": 2,
-  "16,4": 2,
-  "16,5": 2,
-  "16,6": 2,
-  "16,7": 2,
-  "16,8": 2,
-  "16,9": 2,
-  "16,10": 2,
-  "16,11": 2,
-  "16,12": 2,
-  "16,13": 2,
-  "16,14": 2,
-  "16,15": 2,
-  "16,16": 2,
-  "16,17": 2,
-  "16,18": 2,
-  "16,19": 2,
-  "16,20": 2,
-  "16,21": 2,
-  "16,22": 2,
+  "-1,10": 3,
+  "-1,11": 2,
+  "-1,12": 2,
+  "-1,13": 2,
+  "-1,14": 2,
+  "-1,15": 2,
+  "-1,16": 2,
+  "-1,17": 2,
+  "-1,18": 2,
+  "-1,19": 2,
+  "-1,20": 2,
+  "-1,21": 2,
+  "-1,22": 2,
+  "-1,23": 2,
+  "-1,24": 2,
+  "-1,25": 2,
+  "-1,26": 2,
+  "-1,27": 2,
+  "-1,28": 2,
+  "-1,29": 4,
+  "2,0": 9,
+  "3,0": 9,
+  "4,0": 9,
+  "5,0": 9,
+  "6,0": 9,
+  "7,0": 10,
+  "8,0": 10,
+  "9,0": 10,
+  "10,0": 10,
+  "11,0": 10,
+  "12,0": 9,
+  "13,0": 8,
+  "14,0": 8,
+  "15,0": 9,
+  "16,0": 8,
+  "16,1": 3,
+  "16,2": 4,
+  "16,3": 3,
+  "16,4": 3,
+  "16,5": 3,
+  "16,6": 3,
+  "16,7": 3,
+  "16,8": 3,
+  "16,9": 3,
+  "16,10": 3,
+  "16,11": 3,
+  "16,12": 3,
+  "16,13": 3,
+  "16,14": 3,
+  "16,15": 3,
+  "16,16": 3,
+  "16,17": 3,
+  "16,18": 3,
+  "16,19": 3,
+  "16,20": 3,
+  "16,21": 3,
+  "16,22": 6,
   "16,23": 2,
-  "15,23": 2,
-  "15,24": 2,
-  "14,24": 2,
+  "15,23": 6,
+  "15,24": 5,
+  "14,24": 6,
   "14,25": 2,
-  "13,25": 2,
-  "13,26": 2,
-  "12,26": 2,
-  "11,26": 2,
-  "10,26": 2,
-  "10,27": 2,
-  "9,27": 17,
+  "13,25": 5,
+  "13,26": 4,
+  "12,26": 4,
+  "11,26": 4,
+  "10,26": 9,
+  "10,27": 5,
+  "9,27": 23,
   "9,28": 17,
   "7,-1": 1,
   "7,-2": 1,
@@ -127,7 +127,7 @@
   "-3,7": 1,
   "-3,8": 1,
   "-3,9": 1,
-  "-3,10": 1,
+  "-3,10": 2,
   "-3,11": 1,
   "-3,12": 1,
   "-3,13": 1,
@@ -162,7 +162,7 @@
   "0,7": 2,
   "0,8": 2,
   "0,9": 2,
-  "0,10": 2,
+  "0,10": 4,
   "0,11": 2,
   "0,12": 2,
   "0,13": 2,
@@ -188,7 +188,180 @@
   "0,30": 1,
   "1,30": 2,
   "1,31": 2,
-  "1,32": 1
+  "1,32": 1,
+  "15,22": 5,
+  "14,23": 1,
+  "13,24": 4,
+  "12,25": 1,
+  "11,25": 1,
+  "10,25": 5,
+  "9,26": 4,
+  "8,26": 4,
+  "8,25": 4,
+  "8,24": 5,
+  "8,23": 3,
+  "8,22": 3,
+  "8,21": 3,
+  "8,20": 3,
+  "8,19": 3,
+  "8,18": 3,
+  "8,17": 3,
+  "8,16": 3,
+  "8,15": 3,
+  "8,14": 3,
+  "8,13": 3,
+  "8,12": 3,
+  "8,11": 3,
+  "8,10": 1,
+  "9,10": 1,
+  "9,11": 3,
+  "9,12": 4,
+  "9,13": 5,
+  "9,14": 5,
+  "9,15": 5,
+  "9,16": 4,
+  "9,17": 4,
+  "9,18": 4,
+  "9,19": 5,
+  "9,20": 4,
+  "9,21": 4,
+  "9,22": 4,
+  "9,23": 4,
+  "9,24": 5,
+  "9,25": 5,
+  "8,28": 1,
+  "7,28": 1,
+  "6,29": 1,
+  "6,30": 1,
+  "6,31": 1,
+  "6,32": 1,
+  "5,31": 1,
+  "17,0": 5,
+  "18,0": 5,
+  "18,1": 4,
+  "18,2": 9,
+  "19,2": 6,
+  "18,3": 3,
+  "18,4": 3,
+  "18,5": 3,
+  "18,6": 3,
+  "18,7": 1,
+  "18,8": 3,
+  "18,9": 1,
+  "18,10": 1,
+  "18,11": 1,
+  "18,12": 1,
+  "18,13": 1,
+  "18,14": 1,
+  "18,15": 1,
+  "18,16": 1,
+  "18,17": 1,
+  "18,18": 1,
+  "18,19": 1,
+  "18,20": 1,
+  "18,21": 1,
+  "17,21": 3,
+  "17,22": 3,
+  "10,11": 1,
+  "10,12": 1,
+  "10,13": 1,
+  "10,14": 1,
+  "10,15": 1,
+  "10,16": 2,
+  "10,17": 2,
+  "10,18": 2,
+  "10,19": 1,
+  "10,20": 3,
+  "10,21": 4,
+  "10,22": 6,
+  "10,23": 5,
+  "10,24": 5,
+  "7,11": 2,
+  "7,12": 2,
+  "7,13": 2,
+  "6,13": 2,
+  "6,12": 2,
+  "6,11": 2,
+  "6,10": 2,
+  "5,10": 2,
+  "4,10": 2,
+  "3,10": 2,
+  "2,10": 2,
+  "1,10": 2,
+  "17,7": 2,
+  "17,9": 2,
+  "17,10": 2,
+  "17,11": 2,
+  "17,12": 2,
+  "17,13": 2,
+  "17,14": 2,
+  "17,15": 2,
+  "17,16": 2,
+  "17,17": 2,
+  "17,18": 2,
+  "17,19": 2,
+  "17,20": 2,
+  "11,10": 1,
+  "11,11": 1,
+  "11,12": 1,
+  "11,13": 1,
+  "11,14": 1,
+  "11,15": 1,
+  "11,16": 1,
+  "11,17": 1,
+  "11,18": 2,
+  "11,19": 2,
+  "11,20": 1,
+  "8,27": 1,
+  "-2,10": 1,
+  "-4,10": 1,
+  "-5,10": 1,
+  "-5,11": 1,
+  "-5,12": 1,
+  "-5,13": 1,
+  "-5,14": 1,
+  "-5,15": 1,
+  "-5,16": 1,
+  "-5,17": 1,
+  "-5,18": 1,
+  "14,22": 1,
+  "13,22": 1,
+  "12,22": 1,
+  "11,22": 1,
+  "7,23": 1,
+  "11,24": 1,
+  "12,24": 1,
+  "15,21": 1,
+  "15,20": 1,
+  "15,19": 1,
+  "15,18": 1,
+  "15,17": 1,
+  "15,16": 1,
+  "14,15": 1,
+  "14,14": 1,
+  "13,13": 1,
+  "13,12": 2,
+  "14,11": 2,
+  "14,10": 2,
+  "14,9": 2,
+  "14,8": 2,
+  "14,7": 2,
+  "14,6": 2,
+  "14,5": 1,
+  "14,4": 1,
+  "14,3": 1,
+  "14,2": 1,
+  "15,2": 2,
+  "17,2": 1,
+  "15,1": 1,
+  "15,3": 1,
+  "15,4": 1,
+  "15,5": 1,
+  "14,13": 1,
+  "13,14": 1,
+  "12,15": 1,
+  "12,16": 1,
+  "12,17": 1
  },
  "murs": [
   [
@@ -209,6 +382,16 @@
   [
    -6,
    30,
+   "W"
+  ],
+  [
+   -5,
+   18,
+   "S"
+  ],
+  [
+   -5,
+   18,
    "W"
   ],
   [
@@ -312,6 +495,51 @@
    "W"
   ],
   [
+   6,
+   10,
+   "E"
+  ],
+  [
+   6,
+   10,
+   "N"
+  ],
+  [
+   6,
+   31,
+   "S"
+  ],
+  [
+   8,
+   10,
+   "N"
+  ],
+  [
+   8,
+   11,
+   "N"
+  ],
+  [
+   8,
+   28,
+   "S"
+  ],
+  [
+   9,
+   11,
+   "N"
+  ],
+  [
+   9,
+   27,
+   "E"
+  ],
+  [
+   9,
+   27,
+   "S"
+  ],
+  [
    9,
    28,
    "E"
@@ -323,7 +551,27 @@
   ],
   [
    10,
+   10,
+   "N"
+  ],
+  [
+   10,
+   26,
+   "S"
+  ],
+  [
+   10,
    27,
+   "E"
+  ],
+  [
+   10,
+   27,
+   "S"
+  ],
+  [
+   11,
+   25,
    "S"
   ],
   [
@@ -333,7 +581,17 @@
   ],
   [
    12,
+   25,
+   "S"
+  ],
+  [
+   12,
    26,
+   "S"
+  ],
+  [
+   13,
+   25,
    "S"
   ],
   [
@@ -343,8 +601,23 @@
   ],
   [
    14,
+   24,
+   "S"
+  ],
+  [
+   14,
    25,
    "S"
+  ],
+  [
+   15,
+   23,
+   "S"
+  ],
+  [
+   15,
+   24,
+   "E"
   ],
   [
    15,
@@ -353,8 +626,43 @@
   ],
   [
    16,
+   22,
+   "S"
+  ],
+  [
+   16,
    23,
    "S"
+  ],
+  [
+   17,
+   22,
+   "S"
+  ],
+  [
+   18,
+   0,
+   "E"
+  ],
+  [
+   18,
+   1,
+   "E"
+  ],
+  [
+   18,
+   21,
+   "S"
+  ],
+  [
+   19,
+   2,
+   "E"
+  ],
+  [
+   19,
+   2,
+   "N"
   ]
  ],
  "evenements": [
@@ -909,9 +1217,1654 @@
    "y": 32,
    "quoi": "AGONIE",
    "cap": "W"
+  },
+  {
+   "x": 8,
+   "y": 27,
+   "quoi": "menace",
+   "cap": "W"
+  },
+  {
+   "x": 8,
+   "y": 27,
+   "quoi": "menace",
+   "cap": "W"
+  },
+  {
+   "x": 8,
+   "y": 27,
+   "quoi": "menace",
+   "cap": "W"
+  },
+  {
+   "x": 8,
+   "y": 27,
+   "quoi": "menace",
+   "cap": "W"
+  },
+  {
+   "x": 6,
+   "y": 28,
+   "quoi": "menace",
+   "cap": "W"
+  },
+  {
+   "x": 6,
+   "y": 28,
+   "quoi": "menace",
+   "cap": "W"
+  },
+  {
+   "x": 6,
+   "y": 28,
+   "quoi": "menace",
+   "cap": "W"
+  },
+  {
+   "x": 6,
+   "y": 27,
+   "quoi": "menace",
+   "cap": "N"
+  },
+  {
+   "x": 6,
+   "y": 32,
+   "quoi": "menace",
+   "cap": "S"
+  },
+  {
+   "x": 6,
+   "y": 31,
+   "quoi": "attaque subie",
+   "cap": "S"
+  },
+  {
+   "x": 5,
+   "y": 31,
+   "quoi": "attaque subie",
+   "cap": "S"
+  },
+  {
+   "x": 5,
+   "y": 31,
+   "quoi": "attaque subie",
+   "cap": "W"
+  },
+  {
+   "x": 5,
+   "y": 31,
+   "quoi": "AGONIE",
+   "cap": "W"
+  },
+  {
+   "x": 19,
+   "y": 2,
+   "quoi": "menace",
+   "cap": "S"
+  },
+  {
+   "x": 19,
+   "y": 2,
+   "quoi": "menace",
+   "cap": "S"
+  },
+  {
+   "x": 9,
+   "y": 26,
+   "quoi": "menace",
+   "cap": "W"
+  },
+  {
+   "x": 9,
+   "y": 26,
+   "quoi": "menace",
+   "cap": "W"
+  },
+  {
+   "x": 9,
+   "y": 26,
+   "quoi": "menace",
+   "cap": "W"
+  },
+  {
+   "x": 8,
+   "y": 27,
+   "quoi": "menace",
+   "cap": "W"
+  },
+  {
+   "x": 8,
+   "y": 27,
+   "quoi": "menace",
+   "cap": "W"
+  },
+  {
+   "x": 8,
+   "y": 27,
+   "quoi": "menace",
+   "cap": "W"
+  },
+  {
+   "x": 7,
+   "y": 14,
+   "quoi": "menace",
+   "cap": "S"
+  },
+  {
+   "x": 7,
+   "y": 14,
+   "quoi": "menace",
+   "cap": "S"
+  },
+  {
+   "x": 7,
+   "y": 14,
+   "quoi": "menace",
+   "cap": "S"
+  },
+  {
+   "x": 6,
+   "y": 14,
+   "quoi": "menace",
+   "cap": "W"
+  },
+  {
+   "x": 6,
+   "y": 14,
+   "quoi": "menace",
+   "cap": "W"
+  },
+  {
+   "x": 6,
+   "y": 14,
+   "quoi": "menace",
+   "cap": "W"
+  },
+  {
+   "x": -1,
+   "y": 29,
+   "quoi": "attaque subie",
+   "cap": "E"
+  },
+  {
+   "x": -1,
+   "y": 29,
+   "quoi": "ENTREE",
+   "cap": "E"
+  },
+  {
+   "x": 19,
+   "y": 2,
+   "quoi": "menace",
+   "cap": "S"
+  },
+  {
+   "x": 19,
+   "y": 2,
+   "quoi": "menace",
+   "cap": "S"
+  },
+  {
+   "x": 9,
+   "y": 26,
+   "quoi": "menace",
+   "cap": "W"
+  },
+  {
+   "x": 9,
+   "y": 26,
+   "quoi": "menace",
+   "cap": "W"
+  },
+  {
+   "x": 9,
+   "y": 26,
+   "quoi": "menace",
+   "cap": "W"
+  },
+  {
+   "x": 8,
+   "y": 28,
+   "quoi": "menace",
+   "cap": "W"
+  },
+  {
+   "x": 8,
+   "y": 28,
+   "quoi": "menace",
+   "cap": "W"
+  },
+  {
+   "x": 8,
+   "y": 28,
+   "quoi": "menace",
+   "cap": "W"
+  },
+  {
+   "x": 8,
+   "y": 27,
+   "quoi": "menace",
+   "cap": "W"
+  },
+  {
+   "x": 8,
+   "y": 27,
+   "quoi": "menace",
+   "cap": "W"
+  },
+  {
+   "x": 8,
+   "y": 27,
+   "quoi": "menace",
+   "cap": "W"
+  },
+  {
+   "x": 7,
+   "y": 14,
+   "quoi": "menace",
+   "cap": "S"
+  },
+  {
+   "x": 7,
+   "y": 14,
+   "quoi": "menace",
+   "cap": "S"
+  },
+  {
+   "x": 7,
+   "y": 14,
+   "quoi": "menace",
+   "cap": "S"
+  },
+  {
+   "x": 6,
+   "y": 14,
+   "quoi": "menace",
+   "cap": "W"
+  },
+  {
+   "x": 6,
+   "y": 14,
+   "quoi": "menace",
+   "cap": "W"
+  },
+  {
+   "x": 6,
+   "y": 14,
+   "quoi": "menace",
+   "cap": "W"
+  },
+  {
+   "x": 19,
+   "y": 2,
+   "quoi": "menace",
+   "cap": "S"
+  },
+  {
+   "x": 8,
+   "y": 23,
+   "quoi": "menace",
+   "cap": "W"
+  },
+  {
+   "x": 8,
+   "y": 24,
+   "quoi": "menace",
+   "cap": "W"
+  },
+  {
+   "x": 7,
+   "y": 24,
+   "quoi": "menace",
+   "cap": "S"
+  },
+  {
+   "x": 7,
+   "y": 24,
+   "quoi": "menace",
+   "cap": "S"
+  },
+  {
+   "x": 7,
+   "y": 24,
+   "quoi": "menace",
+   "cap": "S"
+  },
+  {
+   "x": 6,
+   "y": 24,
+   "quoi": "menace",
+   "cap": "W"
+  },
+  {
+   "x": 15,
+   "y": 4,
+   "quoi": "dialogue",
+   "cap": "S"
   }
  ],
- "reperes": [],
+ "reperes": [
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 149,
+   "largeur": 36,
+   "x": 16,
+   "y": 5,
+   "cap": "S",
+   "n": 25
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 168,
+   "largeur": 42,
+   "x": 16,
+   "y": 6,
+   "cap": "S",
+   "n": 26
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 76,
+   "largeur": 14,
+   "x": 16,
+   "y": 7,
+   "cap": "S",
+   "n": 27
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 123,
+   "largeur": 113,
+   "x": 16,
+   "y": 8,
+   "cap": "S",
+   "n": 28
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 104,
+   "largeur": 22,
+   "x": 16,
+   "y": 9,
+   "cap": "S",
+   "n": 29
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 87,
+   "largeur": 30,
+   "x": 16,
+   "y": 10,
+   "cap": "S",
+   "n": 30
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 187,
+   "largeur": 37,
+   "x": 16,
+   "y": 11,
+   "cap": "S",
+   "n": 31
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 119,
+   "largeur": 24,
+   "x": 16,
+   "y": 12,
+   "cap": "S",
+   "n": 32
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 166,
+   "largeur": 34,
+   "x": 16,
+   "y": 13,
+   "cap": "S",
+   "n": 33
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 237,
+   "largeur": 25,
+   "x": 16,
+   "y": 14,
+   "cap": "S",
+   "n": 34
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 134,
+   "largeur": 8,
+   "x": 16,
+   "y": 22,
+   "cap": "S",
+   "n": 43
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 21,
+   "largeur": 42,
+   "x": 9,
+   "y": 26,
+   "cap": "W",
+   "n": 88
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 237,
+   "largeur": 25,
+   "x": 8,
+   "y": 23,
+   "cap": "N",
+   "n": 106
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 237,
+   "largeur": 25,
+   "x": 9,
+   "y": 10,
+   "cap": "E",
+   "n": 124
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 160,
+   "largeur": 16,
+   "x": 9,
+   "y": 12,
+   "cap": "S",
+   "n": 127
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 105,
+   "largeur": 25,
+   "x": 9,
+   "y": 13,
+   "cap": "S",
+   "n": 128
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 19,
+   "largeur": 26,
+   "x": 9,
+   "y": 14,
+   "cap": "S",
+   "n": 129
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 113,
+   "largeur": 42,
+   "x": 9,
+   "y": 15,
+   "cap": "S",
+   "n": 130
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 103,
+   "largeur": 58,
+   "x": 9,
+   "y": 16,
+   "cap": "S",
+   "n": 131
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 16,
+   "largeur": 32,
+   "x": 9,
+   "y": 17,
+   "cap": "S",
+   "n": 132
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 64,
+   "largeur": 37,
+   "x": 9,
+   "y": 18,
+   "cap": "S",
+   "n": 133
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 119,
+   "largeur": 55,
+   "x": 9,
+   "y": 19,
+   "cap": "S",
+   "n": 134
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 114,
+   "largeur": 55,
+   "x": 9,
+   "y": 20,
+   "cap": "S",
+   "n": 135
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 116,
+   "largeur": 48,
+   "x": 6,
+   "y": 31,
+   "cap": "S",
+   "n": 184
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 117,
+   "largeur": 71,
+   "x": 6,
+   "y": 32,
+   "cap": "S",
+   "n": 185
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 217,
+   "largeur": 50,
+   "x": 18,
+   "y": 6,
+   "cap": "S",
+   "n": 56
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 155,
+   "largeur": 29,
+   "x": 18,
+   "y": 8,
+   "cap": "S",
+   "n": 58
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 165,
+   "largeur": 33,
+   "x": 18,
+   "y": 9,
+   "cap": "S",
+   "n": 59
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 119,
+   "largeur": 10,
+   "x": 17,
+   "y": 22,
+   "cap": "S",
+   "n": 78
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 113,
+   "largeur": 42,
+   "x": 9,
+   "y": 24,
+   "cap": "N",
+   "n": 113
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 101,
+   "largeur": 63,
+   "x": 9,
+   "y": 23,
+   "cap": "N",
+   "n": 114
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 86,
+   "largeur": 40,
+   "x": 9,
+   "y": 22,
+   "cap": "N",
+   "n": 115
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 57,
+   "largeur": 21,
+   "x": 9,
+   "y": 21,
+   "cap": "N",
+   "n": 116
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 128,
+   "largeur": 84,
+   "x": 9,
+   "y": 19,
+   "cap": "N",
+   "n": 118
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 104,
+   "largeur": 22,
+   "x": 9,
+   "y": 18,
+   "cap": "N",
+   "n": 119
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 88,
+   "largeur": 30,
+   "x": 9,
+   "y": 17,
+   "cap": "N",
+   "n": 120
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 172,
+   "largeur": 22,
+   "x": 9,
+   "y": 16,
+   "cap": "N",
+   "n": 121
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 25,
+   "largeur": 44,
+   "x": 10,
+   "y": 12,
+   "cap": "S",
+   "n": 133
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 117,
+   "largeur": 50,
+   "x": 10,
+   "y": 13,
+   "cap": "S",
+   "n": 134
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 120,
+   "largeur": 88,
+   "x": 10,
+   "y": 14,
+   "cap": "S",
+   "n": 135
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 32,
+   "largeur": 50,
+   "x": 10,
+   "y": 15,
+   "cap": "S",
+   "n": 136
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 154,
+   "largeur": 55,
+   "x": 10,
+   "y": 16,
+   "cap": "S",
+   "n": 137
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 153,
+   "largeur": 24,
+   "x": 10,
+   "y": 18,
+   "cap": "S",
+   "n": 139
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 16,
+   "largeur": 32,
+   "x": 10,
+   "y": 19,
+   "cap": "S",
+   "n": 140
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 90,
+   "largeur": 89,
+   "x": 10,
+   "y": 20,
+   "cap": "S",
+   "n": 141
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 57,
+   "largeur": 22,
+   "x": 10,
+   "y": 21,
+   "cap": "S",
+   "n": 142
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 21,
+   "largeur": 42,
+   "x": 9,
+   "y": 27,
+   "cap": "W",
+   "n": 153
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 237,
+   "largeur": 25,
+   "x": 8,
+   "y": 24,
+   "cap": "N",
+   "n": 164
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 3,
+   "largeur": 6,
+   "x": 7,
+   "y": 12,
+   "cap": "S",
+   "n": 184
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 17,
+   "largeur": 35,
+   "x": -1,
+   "y": 18,
+   "cap": "S",
+   "n": 229
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 61,
+   "largeur": 61,
+   "x": -1,
+   "y": 19,
+   "cap": "S",
+   "n": 230
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 36,
+   "largeur": 73,
+   "x": -1,
+   "y": 20,
+   "cap": "S",
+   "n": 231
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 21,
+   "largeur": 42,
+   "x": -1,
+   "y": 21,
+   "cap": "S",
+   "n": 232
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 21,
+   "largeur": 42,
+   "x": -1,
+   "y": 23,
+   "cap": "S",
+   "n": 234
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 113,
+   "largeur": 42,
+   "x": -1,
+   "y": 24,
+   "cap": "S",
+   "n": 235
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 17,
+   "largeur": 35,
+   "x": -1,
+   "y": 25,
+   "cap": "S",
+   "n": 236
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 217,
+   "largeur": 50,
+   "x": 18,
+   "y": 6,
+   "cap": "S",
+   "n": 56
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 41,
+   "largeur": 83,
+   "x": 17,
+   "y": 7,
+   "cap": "S",
+   "n": 58
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 234,
+   "largeur": 32,
+   "x": 18,
+   "y": 8,
+   "cap": "S",
+   "n": 60
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 117,
+   "largeur": 82,
+   "x": 17,
+   "y": 9,
+   "cap": "S",
+   "n": 62
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 160,
+   "largeur": 16,
+   "x": 17,
+   "y": 10,
+   "cap": "S",
+   "n": 63
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 176,
+   "largeur": 14,
+   "x": 17,
+   "y": 11,
+   "cap": "S",
+   "n": 64
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 119,
+   "largeur": 10,
+   "x": 17,
+   "y": 22,
+   "cap": "S",
+   "n": 75
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 204,
+   "largeur": 69,
+   "x": 9,
+   "y": 24,
+   "cap": "N",
+   "n": 111
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 76,
+   "largeur": 59,
+   "x": 10,
+   "y": 23,
+   "cap": "N",
+   "n": 113
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 86,
+   "largeur": 40,
+   "x": 9,
+   "y": 22,
+   "cap": "N",
+   "n": 115
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 57,
+   "largeur": 22,
+   "x": 9,
+   "y": 21,
+   "cap": "N",
+   "n": 116
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 128,
+   "largeur": 83,
+   "x": 9,
+   "y": 19,
+   "cap": "N",
+   "n": 118
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 104,
+   "largeur": 22,
+   "x": 9,
+   "y": 18,
+   "cap": "N",
+   "n": 119
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 88,
+   "largeur": 30,
+   "x": 9,
+   "y": 17,
+   "cap": "N",
+   "n": 120
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 172,
+   "largeur": 22,
+   "x": 9,
+   "y": 16,
+   "cap": "N",
+   "n": 121
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 122,
+   "largeur": 83,
+   "x": 11,
+   "y": 11,
+   "cap": "S",
+   "n": 138
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 165,
+   "largeur": 33,
+   "x": 11,
+   "y": 13,
+   "cap": "S",
+   "n": 140
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 125,
+   "largeur": 67,
+   "x": 11,
+   "y": 14,
+   "cap": "S",
+   "n": 141
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 103,
+   "largeur": 72,
+   "x": 11,
+   "y": 15,
+   "cap": "S",
+   "n": 142
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 116,
+   "largeur": 49,
+   "x": 11,
+   "y": 16,
+   "cap": "S",
+   "n": 143
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 115,
+   "largeur": 59,
+   "x": 11,
+   "y": 17,
+   "cap": "S",
+   "n": 144
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 160,
+   "largeur": 158,
+   "x": 11,
+   "y": 19,
+   "cap": "S",
+   "n": 146
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 216,
+   "largeur": 45,
+   "x": 11,
+   "y": 20,
+   "cap": "S",
+   "n": 147
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 57,
+   "largeur": 21,
+   "x": 10,
+   "y": 21,
+   "cap": "S",
+   "n": 149
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 123,
+   "largeur": 36,
+   "x": 10,
+   "y": 22,
+   "cap": "S",
+   "n": 150
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 21,
+   "largeur": 42,
+   "x": 9,
+   "y": 27,
+   "cap": "W",
+   "n": 161
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 237,
+   "largeur": 25,
+   "x": 8,
+   "y": 24,
+   "cap": "N",
+   "n": 174
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 216,
+   "largeur": 67,
+   "x": 9,
+   "y": 23,
+   "cap": "N",
+   "n": 176
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 64,
+   "largeur": 37,
+   "x": 10,
+   "y": 22,
+   "cap": "N",
+   "n": 178
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 160,
+   "largeur": 16,
+   "x": 9,
+   "y": 13,
+   "cap": "S",
+   "n": 191
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 105,
+   "largeur": 25,
+   "x": 9,
+   "y": 14,
+   "cap": "S",
+   "n": 192
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 19,
+   "largeur": 25,
+   "x": 9,
+   "y": 15,
+   "cap": "S",
+   "n": 193
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 154,
+   "largeur": 55,
+   "x": 10,
+   "y": 16,
+   "cap": "S",
+   "n": 195
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 220,
+   "largeur": 60,
+   "x": 10,
+   "y": 18,
+   "cap": "S",
+   "n": 197
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 65,
+   "largeur": 36,
+   "x": 9,
+   "y": 19,
+   "cap": "S",
+   "n": 199
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 90,
+   "largeur": 89,
+   "x": 10,
+   "y": 20,
+   "cap": "S",
+   "n": 201
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 3,
+   "largeur": 6,
+   "x": 7,
+   "y": 12,
+   "cap": "S",
+   "n": 249
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 217,
+   "largeur": 50,
+   "x": 18,
+   "y": 6,
+   "cap": "S",
+   "n": 31
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 41,
+   "largeur": 83,
+   "x": 17,
+   "y": 7,
+   "cap": "S",
+   "n": 33
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 234,
+   "largeur": 32,
+   "x": 18,
+   "y": 8,
+   "cap": "S",
+   "n": 35
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 117,
+   "largeur": 82,
+   "x": 17,
+   "y": 9,
+   "cap": "S",
+   "n": 37
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 160,
+   "largeur": 16,
+   "x": 17,
+   "y": 10,
+   "cap": "S",
+   "n": 38
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 176,
+   "largeur": 14,
+   "x": 17,
+   "y": 11,
+   "cap": "S",
+   "n": 39
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 119,
+   "largeur": 10,
+   "x": 17,
+   "y": 22,
+   "cap": "S",
+   "n": 50
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 92,
+   "largeur": 52,
+   "x": 13,
+   "y": 22,
+   "cap": "W",
+   "n": 60
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 96,
+   "largeur": 98,
+   "x": 12,
+   "y": 22,
+   "cap": "W",
+   "n": 61
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 105,
+   "largeur": 72,
+   "x": 11,
+   "y": 22,
+   "cap": "W",
+   "n": 62
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 133,
+   "largeur": 94,
+   "x": 10,
+   "y": 22,
+   "cap": "W",
+   "n": 63
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 21,
+   "largeur": 42,
+   "x": 9,
+   "y": 22,
+   "cap": "W",
+   "n": 64
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 69,
+   "largeur": 61,
+   "x": 9,
+   "y": 23,
+   "cap": "W",
+   "n": 73
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 232,
+   "largeur": 8,
+   "x": 12,
+   "y": 24,
+   "cap": "E",
+   "n": 109
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 136,
+   "largeur": 8,
+   "x": 15,
+   "y": 24,
+   "cap": "E",
+   "n": 112
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 115,
+   "largeur": 72,
+   "x": 15,
+   "y": 17,
+   "cap": "N",
+   "n": 125
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 80,
+   "largeur": 51,
+   "x": 15,
+   "y": 16,
+   "cap": "N",
+   "n": 126
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 109,
+   "largeur": 88,
+   "x": 14,
+   "y": 15,
+   "cap": "N",
+   "n": 128
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 62,
+   "largeur": 42,
+   "x": 14,
+   "y": 14,
+   "cap": "N",
+   "n": 129
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 153,
+   "largeur": 26,
+   "x": 13,
+   "y": 13,
+   "cap": "N",
+   "n": 131
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 194,
+   "largeur": 93,
+   "x": 13,
+   "y": 12,
+   "cap": "N",
+   "n": 132
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 102,
+   "largeur": 67,
+   "x": 14,
+   "y": 11,
+   "cap": "N",
+   "n": 134
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 126,
+   "largeur": 55,
+   "x": 14,
+   "y": 10,
+   "cap": "N",
+   "n": 135
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 197,
+   "largeur": 61,
+   "x": 15,
+   "y": 5,
+   "cap": "S",
+   "n": 38
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 113,
+   "largeur": 62,
+   "x": 14,
+   "y": 6,
+   "cap": "S",
+   "n": 40
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 111,
+   "largeur": 93,
+   "x": 14,
+   "y": 7,
+   "cap": "S",
+   "n": 41
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 57,
+   "largeur": 22,
+   "x": 14,
+   "y": 8,
+   "cap": "S",
+   "n": 42
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 132,
+   "largeur": 101,
+   "x": 14,
+   "y": 9,
+   "cap": "S",
+   "n": 43
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 109,
+   "largeur": 88,
+   "x": 14,
+   "y": 10,
+   "cap": "S",
+   "n": 44
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 215,
+   "largeur": 69,
+   "x": 14,
+   "y": 11,
+   "cap": "S",
+   "n": 45
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 35,
+   "largeur": 66,
+   "x": 13,
+   "y": 12,
+   "cap": "S",
+   "n": 47
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 169,
+   "largeur": 40,
+   "x": 14,
+   "y": 13,
+   "cap": "S",
+   "n": 49
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 187,
+   "largeur": 37,
+   "x": 13,
+   "y": 14,
+   "cap": "S",
+   "n": 51
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 86,
+   "largeur": 40,
+   "x": 12,
+   "y": 15,
+   "cap": "S",
+   "n": 53
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 57,
+   "largeur": 21,
+   "x": 12,
+   "y": 16,
+   "cap": "S",
+   "n": 54
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 233,
+   "largeur": 34,
+   "x": 12,
+   "y": 17,
+   "cap": "S",
+   "n": 55
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 160,
+   "largeur": 157,
+   "x": 11,
+   "y": 18,
+   "cap": "S",
+   "n": 57
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 216,
+   "largeur": 45,
+   "x": 11,
+   "y": 19,
+   "cap": "S",
+   "n": 58
+  },
+  {
+   "quoi": "repere",
+   "genre": "batiment",
+   "x_ecran": 57,
+   "largeur": 22,
+   "x": 10,
+   "y": 20,
+   "cap": "S",
+   "n": 60
+  }
+ ],
  "notes": [
   "Le passage dans la haie est en x=1 : (1,30) -> (1,31) -> (1,32). Un second franchissement a eu lieu vers x=-6.",
   "La poche derri\u00e8re le passage x=1 s'est referm\u00e9e (murs sur les quatre c\u00f4t\u00e9s \u00e0 (1,32)) : embuscade, pas g\u00e9ographie.",

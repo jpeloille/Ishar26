@@ -122,9 +122,19 @@ public sealed class IsharView : IDisposable
     /// <code>
     /// touche 0x38 [modificateurs] [delai]   -> enfoncée deux tics, « fait tic=N »
     /// attends N                              -> N tics plus tard, « fait tic=N »
+    /// souris x y [bouton]                    -> le curseur posé, enfoncé, « fait tic=N »
     /// capture /chemin.ppm                    -> la planche écrite, « fait tic=N »
+    /// textes /chemin.txt                     -> ce que le jeu a IMPRIMÉ, « fait tic=N »
     /// fin                                    -> le jeu s'arrête
     /// </code>
+    /// <para>
+    /// <c>textes</c> rend les chaînes d'<c>op_B9</c> parues depuis le dernier
+    /// appel — le curseur est tenu ICI (<see cref="_piloteTextes"/>), pas
+    /// envoyé par le pilote, et <see cref="Machine.Texts"/> n'est ni vidée ni
+    /// plafonnée : le relevé de fin de course l'imprime en entier, et un
+    /// plafond décalerait un indice absolu sans rien dire. C'est par là qu'un
+    /// joueur lit les dialogues et les menus sans reconnaître de caractères.
+    /// </para>
     /// <para>
     /// Chaque ordre reçoit exactement UNE réponse : le pilote et le jeu
     /// avancent au pas, sans course. L'ouverture d'un tube nommé bloque
@@ -139,6 +149,12 @@ public sealed class IsharView : IDisposable
     private int _piloteRelache = -1, _piloteReponse = -1;
     private bool _piloteClic;
     private string? _piloteCapture;
+
+    /// <summary>Le rang de la première chaîne que « textes » n'a pas encore rendue.</summary>
+    private int _piloteTextes;
+
+    /// <summary>Tours de boucle passés à attendre un ordre — pour le chien de garde.</summary>
+    private int _attentes;
 
     /// <summary><c>ISHAR_POSITION=N</c> — relève la position du groupe tous les N tics.</summary>
     private readonly int _position =
@@ -372,7 +388,38 @@ public sealed class IsharView : IDisposable
             // capture par tic, sinon l'attente rendrait les planches interminables.
             var diviseur = _machine.TickDivider;
             var dus = 1;
-            if (diviseur > 0 && !_capped)
+
+            // LE JEU NE VIT PAS PENDANT QUE LE PILOTE REFLECHIT.
+            //
+            // Sans cela, la VM tourne a pleine vitesse chaque fois que le tube
+            // est vide — et quand c'est un modele qui decide, cela dure vingt
+            // secondes par decision. Mesure d'une campagne pilotee de 18
+            // decisions : 85 pas commandes, soit moins de dix mille tics
+            // d'ordres, et 400 000 tics consommes. Deux consequences, et la
+            // seconde est la grave :
+            //
+            //   - le budget de --frames s'epuise en pleine partie, et le jeu
+            //     s'arrete sous le pilote (tube casse) ;
+            //   - LE MONDE BOUGE ENTRE L'OBSERVATION ET LA DECISION. Les
+            //     monstres patrouillent (DEFAUTS.md), les animations tournent :
+            //     ce que le pilote a vu n'est plus ce sur quoi son ordre agit.
+            //
+            // On tient donc le temps du jeu immobile tant qu'aucun ordre n'est
+            // en cours : file vide, aucune reponse due, aucune touche a
+            // relacher. C'est ce que le canal promet — « le pilote et le jeu
+            // avancent au pas, sans course ».
+            var enAttente = _piloteDir is not null
+                            && _piloteOrdres.IsEmpty
+                            && _piloteReponse < 0 && _piloteRelache < 0;
+            if (enAttente)
+            {
+                dus = 0;
+                // L'etape doit CHANGER, sinon le chien de garde crie au gel
+                // au bout de dix secondes d'attente parfaitement normale.
+                _etape = $"attente d'un ordre du pilote ({++_attentes}) au tic {_ticks}";
+                Thread.Sleep(1);              // ne pas brûler un cœur pour rien
+            }
+            else if (diviseur > 0 && !_capped)
             {
                 tops += Math.Min(ecoule, 0.25) * Machine.TimerHz;   // pas de rattrapage sans fin
                 dus = (int)(tops / diviseur);
@@ -544,6 +591,18 @@ public sealed class IsharView : IDisposable
                 break;
             case "capture":
                 _piloteCapture = c[1];                // écrite après le rendu de CE tic
+                _piloteReponse = _ticks + 1;
+                break;
+            // textes <chemin> — ce que le jeu a imprimé depuis le dernier appel.
+            // Il ÉCRIT dans un fichier, comme « capture » : chaque ordre reçoit
+            // exactement une ligne de réponse, et une liste versée dans le tube
+            // romprait ce pas-à-pas. Les chaînes portent des retours chariot —
+            // une par ligne, échappés, sans quoi une seule en recouvrirait dix.
+            case "textes":
+                var neuves = _machine.Texts.Skip(_piloteTextes)
+                    .Select(t => t.Replace("\\", "\\\\").Replace("\r", "\\r").Replace("\n", "\\n"));
+                File.WriteAllLines(c[1], neuves);
+                _piloteTextes = _machine.Texts.Count;
                 _piloteReponse = _ticks + 1;
                 break;
             case "fin":
